@@ -56,6 +56,43 @@
 #ifndef LF_DIFFLSE16_BKMAX_MILLI
 #define LF_DIFFLSE16_BKMAX_MILLI -367
 #endif
+#ifndef LF_DIFFLSE16_CENT_MILLI
+#define LF_DIFFLSE16_CENT_MILLI 0
+#endif
+
+// DiffCent16 (opt-in exact-token + true-Q tile-centroid hybrid softmax inside DiffLSE16).
+// Default OFF (LF_DIFFCENT16=0 -> 0-byte exact parity with merged DiffLSE16 #1661).
+// Defaults when LF_DIFFCENT16=1 are evolved ID=49 (M1/Q48: K_mean dominates K_mid!).
+#ifndef LF_DIFFCENT16
+#define LF_DIFFCENT16 0
+#endif
+#ifndef LF_DIFFCENT16_CKM_MILLI
+#define LF_DIFFCENT16_CKM_MILLI 1086
+#endif
+#ifndef LF_DIFFCENT16_CKMID_MILLI
+#define LF_DIFFCENT16_CKMID_MILLI 49
+#endif
+#ifndef LF_DIFFCENT16_CBLSE_MILLI
+#define LF_DIFFCENT16_CBLSE_MILLI 633
+#endif
+#ifndef LF_DIFFCENT16_CBMEAN_MILLI
+#define LF_DIFFCENT16_CBMEAN_MILLI 484
+#endif
+#ifndef LF_DIFFCENT16_CBSTD_MILLI
+#define LF_DIFFCENT16_CBSTD_MILLI -676
+#endif
+#ifndef LF_DIFFCENT16_CBMAX_MILLI
+#define LF_DIFFCENT16_CBMAX_MILLI -73
+#endif
+#ifndef LF_DIFFCENT16_CLOGK_MILLI
+#define LF_DIFFCENT16_CLOGK_MILLI 722
+#endif
+#ifndef LF_DIFFCENT16_CBIAS_MILLI
+#define LF_DIFFCENT16_CBIAS_MILLI 2859
+#endif
+#ifndef LF_DIFFCENT16_CTAU_MILLI
+#define LF_DIFFCENT16_CTAU_MILLI 1171
+#endif
 
 #if LF_DIFFLSE16
 namespace difflse16 {
@@ -87,10 +124,14 @@ inline bool eligible(int cc, int n, int heads, int d, int ns) {
   return true;
 }
 
-// Static per-block B_eff buffer bytes (computed ONCE per fold before step 1 -> 0.000 ms/step!)
+// Static per-block B_eff [+ packed half bCent when LF_DIFFCENT16=1] buffer bytes.
 inline size_t bEffBytes(int n, int heads) {
   const size_t nk = (size_t)(n + BK - 1) / BK;
-  return align16((size_t)heads * nk * nk * sizeof(float));
+  size_t b = align16((size_t)heads * nk * nk * sizeof(float));
+#if LF_DIFFCENT16
+  b += align16((size_t)heads * nk * nk * sizeof(half));
+#endif
+  return b;
 }
 
 struct StepLayout {
@@ -99,6 +140,10 @@ struct StepLayout {
   size_t offKHalf;
   size_t offRowBad;
   size_t offMask;
+#if LF_DIFFCENT16
+  size_t offKCent;
+  size_t offVMean;
+#endif
   size_t totalBytes;
 };
 
@@ -113,6 +158,10 @@ inline StepLayout stepLayout(int n, int heads, int ns) {
   w.offKHalf  = cur; cur = align16(cur + qkB);
   w.offRowBad = cur; cur = align16(cur + (size_t)ns * sizeof(unsigned));
   w.offMask   = cur; cur = align16(cur + (size_t)ns * (size_t)heads * nq64 * (size_t)MASK_WORDS * sizeof(uint64_t));
+#if LF_DIFFCENT16
+  w.offKCent  = cur; cur = align16(cur + qkB);
+  w.offVMean  = cur; cur = align16(cur + qkB);
+#endif
   w.totalBytes = cur;
   return w;
 }

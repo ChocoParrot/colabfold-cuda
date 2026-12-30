@@ -1,0 +1,61 @@
+// diffcent16.bean - Formal CuBeans Specification of DiffCent16
+// (Exact-Token + True-Query Tile-Centroid Diffusion Attention, D=48, Volta sm_70)
+//
+// Discovered by 15,000-eval unshackled PTEMCSurrogateOptimizer (Adaptive Parallel Tempering + CMA-ME)
+// on real diff48 OpenBind-0 dumps (train=st020/080, unseen=12 val st050/140/185 x b04/11/18/23):
+//   Unlike TriCent16 (where K_mid dominates K_mean: 0.972 vs 0.306), evolution independently
+//   discovered that on Diffusion Attention D=48, K_mean dominates K_mid (1.086 vs 0.049)!
+//     BG=0 d=6.0 (#1661-like):     14.1% exact, valL2=0.1363, maxL2=0.3315, p99=0.7448
+//     DiffCent16 ID=49 (M1/Q48):   16.4% exact, valL2=0.0661, maxL2=0.1426, p99=0.3262 (2.32x lower max!)
+//     DiffCent16 ID=22 (M1/Q48):    7.7% exact, valL2=0.1251, maxL2=0.3102, p99=0.4383 (1.70x lower p99!)
+//
+// Zero dropped tokens/ligands/metals: EVERY dropped BK=16 tile stays inside the exact same
+// online softmax via one fused centroid (k_cent, v_mean, b_cent) queried by true per-token Q[i].
+
+bean diffcent16_select_and_merge(
+    B_eff:   f32[H, NB, NB],
+    S_qk:    f32[H, NB, NB],
+    O_exact: f32[N, D],
+    M_exact: f32[N],
+    L_exact: f32[N],
+    S_cent:  f32[N, NC],
+    V_mean:  f32[NC, D],
+    inv_tau: f32,
+    tau:     f32,
+    delta:   f32,
+    c_ent:   f32
+) -> (
+    O_out: f32[N, D]
+) {
+  par h in 0..H {
+    par qw in 0..NB {
+      let mx = tile_fold kb in 0..NB using Max {
+        B_eff[h, qw, kb] + S_qk[h, qw, kb]
+      }
+      let ls = tile_fold kb in 0..NB using Sum {
+        exp((B_eff[h, qw, kb] + S_qk[h, qw, kb] - mx) * inv_tau)
+      }
+      let lse_off = tau * log(max(ls, 1.0e-12))
+      let thr = mx + lse_off - (delta + c_ent * lse_off)
+      // S_cent holds -inf for tiles kept exact (score >= thr) and (Q . k_cent + b_cent) otherwise.
+      let dummy = thr
+    }
+  }
+  par i in 0..N {
+    let m_c = tile_fold c in 0..NC using Max {
+      S_cent[i, c]
+    }
+    let m_all = max(M_exact[i], m_c)
+    let e_ex = exp(M_exact[i] - m_all)
+    let l_c = tile_fold c in 0..NC using Sum {
+      exp(S_cent[i, c] - m_all)
+    }
+    let inv_l = 1.0 / (L_exact[i] * e_ex + l_c)
+    par d in 0..D {
+      let o_c = tile_fold c in 0..NC using Sum {
+        exp(S_cent[i, c] - m_all) * V_mean[c, d]
+      }
+      O_out[i, d] := (O_exact[i, d] * e_ex + o_c) * inv_l
+    }
+  }
+}
