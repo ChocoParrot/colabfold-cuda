@@ -630,8 +630,10 @@ __global__ void __launch_bounds__(128, 4) diffLse16AttnK(
     } else {
       const int c0b = (tIdx - nFine) * BK;
       const size_t shOff = (size_t)sh * (size_t)nk16 * (size_t)D_HEAD;
-      const uint4 v0 = (c0b + s0Key < nk16)
-          ? *reinterpret_cast<const uint4*>((s0IsV ? vMean : kCent) + shOff + (size_t)(c0b + s0Key) * (size_t)D_HEAD + (size_t)s0Col)
+      const int ci0 = c0b + s0Key;
+      const bool d0 = (ci0 < nk16) && (((sMask[ci0 >> 6] >> (ci0 & 63)) & 1ull) == 0ull);
+      const uint4 v0 = d0
+          ? *reinterpret_cast<const uint4*>((s0IsV ? vMean : kCent) + shOff + (size_t)ci0 * (size_t)D_HEAD + (size_t)s0Col)
           : make_uint4(0u, 0u, 0u, 0u);
       if (!s0IsV) {
         *reinterpret_cast<uint4*>(sK[st] + kOff48(s0Key, s0Col)) = v0;
@@ -642,8 +644,10 @@ __global__ void __launch_bounds__(128, 4) diffLse16AttnK(
         for (int i = 0; i < 8; ++i) sVT[st][vtOff48(s0Col + i, s0Key)] = vh[i];
       }
       if (s1Act) {
-        const uint4 v1 = (c0b + s1Key < nk16)
-            ? *reinterpret_cast<const uint4*>(vMean + shOff + (size_t)(c0b + s1Key) * (size_t)D_HEAD + (size_t)s1Col)
+        const int ci1 = c0b + s1Key;
+        const bool d1 = (ci1 < nk16) && (((sMask[ci1 >> 6] >> (ci1 & 63)) & 1ull) == 0ull);
+        const uint4 v1 = d1
+            ? *reinterpret_cast<const uint4*>(vMean + shOff + (size_t)ci1 * (size_t)D_HEAD + (size_t)s1Col)
             : make_uint4(0u, 0u, 0u, 0u);
         alignas(16) half vh[8];
         memcpy(vh, &v1, 16);
@@ -657,13 +661,11 @@ __global__ void __launch_bounds__(128, 4) diffLse16AttnK(
         for (int i = 0; i < 8; ++i) {
           const int ti = c0b + bc + i;
           const bool dropped = (ti < nk16) && (((sMask[ti >> 6] >> (ti & 63)) & 1ull) == 0ull);
-          tmp[i] = dropped ? bcRow[ti] : __float2half(-6e4f);
+          tmp[i] = dropped ? bcRow[ti] : __float2half(0.f);
         }
         *reinterpret_cast<uint4*>(sB[st] + bq * 16 + bc) = *reinterpret_cast<const uint4*>(tmp);
       } else {
-        const half nb = __float2half(-6e4f);
-        alignas(16) half tmp[8] = {nb, nb, nb, nb, nb, nb, nb, nb};
-        *reinterpret_cast<uint4*>(sB[st] + bq * 16 + bc) = *reinterpret_cast<const uint4*>(tmp);
+        *reinterpret_cast<uint4*>(sB[st] + bq * 16 + bc) = make_uint4(0u, 0u, 0u, 0u);
       }
     }
 #else
@@ -713,7 +715,7 @@ __global__ void __launch_bounds__(128, 4) diffLse16AttnK(
   for (int t = 0; t < 3; ++t) for (int i = 0; i < 8; ++i) o8[t][i] = 0.f;
 
 #if LF_DIFFCENT16
-  const int nTotal = nFine + ((nk16 + BK - 1) / BK);
+  const int nTotal = (nFine < nk16) ? (nFine + ((nk16 + BK - 1) / BK)) : nFine;
 #else
   const int nTotal = nFine;
 #endif
@@ -745,6 +747,14 @@ __global__ void __launch_bounds__(128, 4) diffLse16AttnK(
     if (k0 + 1 >= kLim) { d8[1] = -INFINITY; d8[3] = -INFINITY; }
     if (k0 + 4 >= kLim) { d8[4] = -INFINITY; d8[6] = -INFINITY; }
     if (k0 + 5 >= kLim) { d8[5] = -INFINITY; d8[7] = -INFINITY; }
+#if LF_DIFFCENT16
+    if (ti >= nFine) {
+      if (k0     < kLim && (((sMask[k0 >> 6]       >> (k0 & 63))       & 1ull) != 0ull)) { d8[0] = -INFINITY; d8[2] = -INFINITY; }
+      if (k0 + 1 < kLim && (((sMask[(k0 + 1) >> 6] >> ((k0 + 1) & 63)) & 1ull) != 0ull)) { d8[1] = -INFINITY; d8[3] = -INFINITY; }
+      if (k0 + 4 < kLim && (((sMask[(k0 + 4) >> 6] >> ((k0 + 4) & 63)) & 1ull) != 0ull)) { d8[4] = -INFINITY; d8[6] = -INFINITY; }
+      if (k0 + 5 < kLim && (((sMask[(k0 + 5) >> 6] >> ((k0 + 5) & 63)) & 1ull) != 0ull)) { d8[5] = -INFINITY; d8[7] = -INFINITY; }
+    }
+#endif
 
     float t0 = fmaxf(fmaxf(d8[0], d8[1]), fmaxf(d8[4], d8[5]));
     float t2 = fmaxf(fmaxf(d8[2], d8[3]), fmaxf(d8[6], d8[7]));
@@ -766,8 +776,20 @@ __global__ void __launch_bounds__(128, 4) diffLse16AttnK(
       mx2 = nm2;
     }
     float p[8];
+#if LF_DIFFCENT16
+    const bool m0fin = (mx0 > -INFINITY), m2fin = (mx2 > -INFINITY);
+    p[0] = (m0fin || d8[0] != -INFINITY) ? exp2f(d8[0] - mx0) : 0.f;
+    p[1] = (m0fin || d8[1] != -INFINITY) ? exp2f(d8[1] - mx0) : 0.f;
+    p[4] = (m0fin || d8[4] != -INFINITY) ? exp2f(d8[4] - mx0) : 0.f;
+    p[5] = (m0fin || d8[5] != -INFINITY) ? exp2f(d8[5] - mx0) : 0.f;
+    p[2] = (m2fin || d8[2] != -INFINITY) ? exp2f(d8[2] - mx2) : 0.f;
+    p[3] = (m2fin || d8[3] != -INFINITY) ? exp2f(d8[3] - mx2) : 0.f;
+    p[6] = (m2fin || d8[6] != -INFINITY) ? exp2f(d8[6] - mx2) : 0.f;
+    p[7] = (m2fin || d8[7] != -INFINITY) ? exp2f(d8[7] - mx2) : 0.f;
+#else
     p[0] = exp2f(d8[0] - mx0); p[1] = exp2f(d8[1] - mx0); p[4] = exp2f(d8[4] - mx0); p[5] = exp2f(d8[5] - mx0);
     p[2] = exp2f(d8[2] - mx2); p[3] = exp2f(d8[3] - mx2); p[6] = exp2f(d8[6] - mx2); p[7] = exp2f(d8[7] - mx2);
+#endif
     l0 += p[0] + p[1] + p[4] + p[5];
     l2 += p[2] + p[3] + p[6] + p[7];
 
