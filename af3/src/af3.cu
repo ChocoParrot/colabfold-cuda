@@ -941,6 +941,9 @@ static int foldMain(int argc, char** argv) {
 #if LF_TRI_QUAD
     triquad::modelOn = (LF_TRI_QUAD == 2 || m == "openbind0") && lfmath::allowApprox() && !proc().f32;
 #endif
+#if LF_TRICUR16
+    tricur16::modelOn = (LF_TRICUR16 == 2 || m == "openbind0") && lfmath::allowApprox() && !proc().f32;
+#endif
 #if LF_FL_SP_SEER != 0 && LF_FL_SP_PASSES != 0
     const int seerBit = m == "openbind0" ? 1 : m == "boltz2" ? 2 : m == "rosettafold3" ? 4 : 0;
     seer8Model = (LF_FL_SEER8_MODELS & seerBit) != 0;
@@ -2414,6 +2417,9 @@ static int foldMain(int argc, char** argv) {
           // instantiation below - ~8 ms of host time that left the GPU idle after one. OpenBind-0 on an H100 at 200
           // tokens: trunk 119.4 -> 116.7 ms, same bytes; from ~300 tokens one pass already hides it)
           (!trunkGraph && pass < 3 && lastPass >= 7 && t.n >= 192 && t.n < 256) ||
+#if LF_TRICUR16
+          (tricur16::eligible(ccOf(), t.n, t.C) && lfmath::allowApprox() && !SCRATCH_NS && !fl90::PV_HACC_OFF && !fl90::PV_HACC_HOLD) ||
+#endif
           (!trunkGraph && (!recycledEagerly || graphRefused || (graphRefused = !sizeScratchForCapture())))) {
         SCRATCH_ASKED.clear();
         recyclePass(); recycledEagerly = true; afterPass(pass); if (converged(pass)) break; continue;

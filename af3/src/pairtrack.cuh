@@ -8,6 +8,7 @@
 #include "sparsegrid80_d64.cuh"
 #include "tribg16.h"
 #include "trilse16.h"
+#include "tricur16.h"
 #include "grid_chunks.h"
 #include "mpfa12.h"
 #if LF_O16_BYTES == 2
@@ -2494,6 +2495,28 @@ inline void triangleFused128(float* pair, const float* mask, int n, int np, size
   AB* ab = reinterpret_cast<AB*>(scratch<__nv_bfloat16>("tri.abf", cs * C));      // the same bytes, the plane's type
   AB* bb = reinterpret_cast<AB*>(scratch<__nv_bfloat16>("tri.bbf", cs * C));
   PB* pb = scratch<PB>("tri.pbf", cs * C);  // same two-byte plane and scratch accounting on either arm
+#if LF_TRICUR16
+  if constexpr (!bf16ab && SCALE == 6) {
+    if (lfmath::allowApprox() && !SCRATCH_NS && !fl90::PV_HACC_OFF && !fl90::PV_HACC_HOLD &&
+        tricur16::eligible(ccOf(), n, C) && tricur16::ready()) {
+      void* tcWork = scratch<char>("tri.cur16", tricur16::workspaceBytes(n, np), false);
+      unsigned* ovf = fl90::pvOvfDev();
+      if (tcWork && ovf &&
+          tricur16::tryRun(into(pair), PAIR16, mask,
+                           W(pre + ".leftNormInputScale"), W(pre + ".leftNormInputOffset"),
+                           Wh(pg), Wh(pre + ".gatingLinear"),
+                           W(pre + ".centerNormScale"), W(pre + ".centerNormOffset"),
+                           Wh(pre + ".outputProjection"),
+                           reinterpret_cast<half*>(ab), reinterpret_cast<half*>(bb),
+                           reinterpret_cast<half*>(pb), t2,
+                           n, np, cs, outgoing, alpha, SCALE, ovf,
+                           tcWork, tricur16::workspaceBytes(n, np), H, STREAM)) {
+        fl90::PV_HACC_USED = true;
+        return;
+      }
+    }
+  }
+#endif
   bool inDone = false;
   if constexpr (bf16ab)      // (the warp-set form is an sm_80 build, bf16 alone)
     inDone = triInSets(pair, mask, W(pre + ".leftNormInputScale"), W(pre + ".leftNormInputOffset"),

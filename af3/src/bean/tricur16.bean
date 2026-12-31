@@ -1,0 +1,45 @@
+// tricur16.bean — Formal CuBeans Algorithmic Specification for TriCUR16
+// Single-Pass Online Channel-CUR Triangle Multiplication (Pure FP16 Tensor Cores, sm_70+).
+//
+// Discovered by 6,000-evaluation completely unshackled PTEMCSurrogateOptimizer
+// evolution (evo/evo_tricur_rainbow_ptemc.py) on real OpenBind-0 TriMul activations
+// (train: 8 p0/p1 dumps; held-out unseen val: ALL 16 p2/p3 dumps at full 896x896,
+// plus 5x single-token ligand/metal spike stress test).
+//
+// Evolved defaults (ID=99, 1.40x TriMul on 16 unseen val_p2/p3 dumps):
+//   valL2=0.1344, maxL2=0.1571, lig=0.1325, p99=0.4004, mean_K=74.0/128
+//   (5x metal spike: b06_in K=80 spk=0.086, b20_in K=16 spk=0.125,
+//    b34_out K=96 spk=0.102, b46_out K=96 spk=0.143).
+// Higher-accuracy ID=127 (1.32x, mean_K=80): valL2=0.1116, maxL2=0.1615, lig=0.0986.
+// Tight ID=163 (1.18x, mean_K=94): valL2=0.0712, maxL2=0.1003, lig=0.0707.
+//
+// Production CUDA implementation: af3/src/tricur16.h + af3/src/tricur16_tu.cu
+// behind opt-in LF_TRICUR16=0 (0-byte diff when 0).
+//
+// Encode / verify:
+//   /home/hilbert/miniconda3/envs/metabean/bin/beanc encode af3/src/bean/tricur16.bean -o /tmp/tricur16.beanbc
+
+bean tricur16(
+    P_act:   f16[K, N, N],
+    W_rec:   f16[C, K],
+    b_rec:   f32[C],
+    cScale:  f32[C],
+    cOff:    f32[C],
+    t2:      f16[N, N, C],
+    alpha:   f32
+) -> (
+    P_out:   f32[N, N, C]
+) {
+  par i in 0..N {
+    par j in 0..N {
+      par c in 0..C {
+        let p_hat = tile_fold kc in 0..K using Sum {
+          f32(W_rec[c, kc]) * (alpha * f32(P_act[kc, i, j]))
+        }
+        let g = 1.0 / (1.0 + exp(-f32(t2[i, j, c])))
+        let y = ((b_rec[c] + p_hat) * cScale[c] + cOff[c]) * g
+        P_out[i, j, c] := y
+      }
+    }
+  }
+}
