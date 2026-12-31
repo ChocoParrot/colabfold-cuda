@@ -6259,6 +6259,9 @@ inline void prepareTransformer(const float* pairCond, int n, bool* megaBiasSetup
     const int D = (int)M.meta(T + ".dimension");
     const int maxRows = (heads > 0) ? std::min(65535 / heads, std::max(NS, 5)) : 0;
     const bool ok = DIFF_HALF && difflse16::ON && sparseAllowed() &&
+#if LF_DIFFCENT16
+                    approxAllowed(3) &&  // Dropped tiles contribute a centroid; reserved for level 3 (matching TriCent16 #1803).
+#endif
                     !tc.biasIsE8 && !tc.pn16 && !tc.oneBlock &&
                     !fl90::PV_HACC_OFF && !fl90::PV_HACC_HOLD &&
                     tc.nblocks > 0 && tc.biasHalf.size() == (size_t)tc.nblocks &&
@@ -8518,6 +8521,9 @@ void diffusionTransformer(float* act, const float* cond, const float* mask, int 
 #endif
 #if LF_DIFFLSE16
         if (!dcDone && tc.diffLse16On && difflse16::ON && sparseAllowed() &&
+#if LF_DIFFCENT16
+            approxAllowed(3) &&  // Dropped tiles contribute a centroid; reserved for level 3 (matching TriCent16 #1803).
+#endif
             !tc.biasIsE8 && !tc.pn16 && !tok && !shardedQ &&
             !fl90::PV_HACC_OFF && !fl90::PV_HACC_HOLD &&
             MASK_ALL_ONES && !vtBlk && tc.diffLse16BEff && tc.diffLse16Step && biasPtr &&

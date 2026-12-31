@@ -1,0 +1,62 @@
+// diffcent16.bean - Formal CuBeans Specification of DiffCent16
+// (Exact-Token + True-Query Tile-Centroid Diffusion Attention, D=48, Volta sm_70)
+//
+// Units: ALL scores (B_eff, S_qk, M_exact, S_cent, delta, thr) are in log2 units,
+// matching the Volta kernel (exp2f(d8 - mx)). In Bean v2 syntax, 2^x is written exp(x * ln2).
+// Masking: C_mask[i, c] is 1.0 for dropped (centroid) tiles and 0.0 for exact tiles.
+// Out-of-range compacted slots are masked to -INFINITY in the CUDA kernel (if (k0 >= kLim) d8 = -INFINITY),
+// never 0 * NaN; in the Bean math below, excluded entries use -1.0e30 inside Max, l_c, and o_c.
+//
+// Discovered by 15,000-eval unshackled PTEMCSurrogateOptimizer on real diff48 OpenBind-0 dumps.
+// Validated on 2..6 seeds x 5 real crystal FoldBench targets (T=200, S=5, V100 sm_70):
+//   diffLse16AttnK: 5,609 ms (#1956 V2_d14) -> 3,310 ms (d=10.0, 1.69x, -41.0%)
+//   8rzk diffusion: 18,658 ms -> 16,405 ms (-2,253 ms, -12.1%)
+
+bean diffcent16_select_and_merge(
+    B_eff:   f32[H, NB, NB],
+    S_qk:    f32[H, NB, NB],
+    O_exact: f32[N, D],
+    M_exact: f32[N],
+    L_exact: f32[N],
+    S_cent:  f32[N, NC],
+    C_mask:  f32[N, NC],
+    V_mean:  f32[NC, D],
+    ln2:     f32,
+    inv_tau: f32,
+    tau:     f32,
+    delta:   f32,
+    c_ent:   f32
+) -> (
+    O_out:   f32[N, D],
+    Thr_out: f32[H, NB]
+) {
+  par h in 0..H {
+    par qw in 0..NB {
+      let mx = tile_fold kb in 0..NB using Max {
+        B_eff[h, qw, kb] + S_qk[h, qw, kb]
+      }
+      let ls = tile_fold kb in 0..NB using Sum {
+        exp((B_eff[h, qw, kb] + S_qk[h, qw, kb] - mx) * inv_tau * ln2)
+      }
+      let lse_off = tau * log(max(ls, 1.0e-12)) / ln2
+      Thr_out[h, qw] := mx + lse_off - (delta + c_ent * lse_off)
+    }
+  }
+  par i in 0..N {
+    let m_c = tile_fold c in 0..NC using Max {
+      C_mask[i, c] * S_cent[i, c] + (1.0 - C_mask[i, c]) * (-1.0e30)
+    }
+    let m_all = max(M_exact[i], m_c)
+    let e_ex = exp((M_exact[i] - m_all) * ln2)
+    let l_c = tile_fold c in 0..NC using Sum {
+      C_mask[i, c] * exp(((C_mask[i, c] * S_cent[i, c] + (1.0 - C_mask[i, c]) * (-1.0e30)) - m_all) * ln2)
+    }
+    let inv_l = 1.0 / (L_exact[i] * e_ex + l_c)
+    par d in 0..D {
+      let o_c = tile_fold c in 0..NC using Sum {
+        C_mask[i, c] * exp(((C_mask[i, c] * S_cent[i, c] + (1.0 - C_mask[i, c]) * (-1.0e30)) - m_all) * ln2) * V_mean[c, d]
+      }
+      O_out[i, d] := (O_exact[i, d] * e_ex + o_c) * inv_l
+    }
+  }
+}
