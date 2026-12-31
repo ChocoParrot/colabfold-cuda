@@ -138,6 +138,7 @@ __global__ void triCurWeightsK(
   __shared__ float sPw[MAX_S], sMu[128], sSd[128], sWo[128];
   const int tid = threadIdx.x;
   if (tid == 0) *bad = 0;
+  __syncthreads();
   for (int s = tid; s < S; s += 256) {
     float sum = 0.f, ss = 0.f;
     for (int c = 0; c < 128; ++c) {
@@ -163,7 +164,10 @@ __global__ void triCurWeightsK(
     sWo[tid] = sqrtf(wn);
   }
   __syncthreads();
-  if (*bad) return;
+  if (*bad) {
+    for (size_t e = tid; e < (size_t)128 * S; e += 256) PsW[e] = 0.f;
+    return;
+  }
   if (tid == 0) {
     float m = 0.f;
     for (int s = 0; s < S; ++s) m += sPw[s];
@@ -269,8 +273,8 @@ __global__ void __launch_bounds__(256, 1) triCurSelectFastK(
         int i = idx >> 7, j = idx & 127;
         G[idx] -= sol[i] * sol[j] * invPv;
       }
-      __syncthreads();
     }
+    __syncthreads();
     if (fixedK == 0 && ((step + 1) & 15) == 0) {
       if (tid == 0) {
         float rem = 0.f;
@@ -562,8 +566,8 @@ __global__ void __launch_bounds__(256, 1) triCurSelectK(
         int i = idx >> 7, j = idx & 127;
         G[idx] -= sol[i] * sol[j] * invPv;
       }
-      __syncthreads();
     }
+    __syncthreads();
     if (fixedK == 0 && ((step + 1) & 15) == 0) {
       if (tid == 0) {
         float rem = 0.f;
