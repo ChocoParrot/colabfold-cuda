@@ -5259,6 +5259,7 @@ inline bool gridChainF8(int n, bool allowGb10Gout = false) {
 #include "gridin_wide_ada.h"
 #if LF_GRIDIN_WIDE_ADA && !LF_PAIR_FP16 && defined(LF_AF3_MAIN_TU)
 #include "gridin_wide_ada_host.cuh"
+#include "triattn_d16v16_host.cuh"
 #endif
 __global__ void wideVCorrK(const half* __restrict__ Wq, const float* __restrict__ beta,
                            float* __restrict__ outV, float* __restrict__ outV16, int C, int Wd)
@@ -5800,6 +5801,12 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
 #endif
       const bool g128I8 = !fusedGin && !f8 && !lean && grid128_80::prepare(pre, heads, pairs, tr);
       std::string qkvg = g128I8 ? std::string() : qkvgWeight(pre, C, Wd, true);
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+      const triattn_d16v16_host::Entry* d16v16Ent =
+          (!fusedGin && !f8 && !g128I8 && !mg::splitting(pair) && (MASK_ALL_ONES || !mask) && !gateBias)
+              ? triattn_d16v16_host::getOrBuild(pre, Wh(qkvg), C, Wd, heads, D) : nullptr;
+      const half* d16v16Uv = nullptr;
+#endif
       std::string wb = g128I8 ? std::string() : paddedColumns(pre + ".pairBiasProjection", C, heads, 16);
 #if LF_VSMOOTH_SM89
       const float* sm89VCorr = (ccOf() == 89 && f8 && !g128I8)
@@ -6507,10 +6514,20 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
 #if LF_GIN8H_SEER_SM12 && LF_GRIDIN8H_SM12 && LF_FL8_SP_SEER_SM12 && LF_FL_SP_PASSES != 0 && LF_FL_SP_SEER != 0 && LF_FL_SEER_MEAN64 && defined(LF_AF3_MAIN_TU)
               BlackwellFuseScope bwFuseScope1(bwSeerFuse12, scale * LOG2E);
 #endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+              d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+#if LF_GATE_OUT_SM12
+                          && !go12::GATE_OUT12.in
+#endif
+                          ) ? d16v16Ent->uv : nullptr;
+#endif
               gridIn128(pair, pre, qkvg, qkvgOut, n, 0, pairs, tr, Wh(wb), bias, heads, stride, tr && swapBias, kv8, gateBias,
                         wideIn(pairs), vt8, r0 * n, r0 * n + prs
 #if LF_VSMOOTH_SM89
                         , sm89VCorr
+#endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+                        , d16v16Uv ? d16v16Ent->qkvg : nullptr
 #endif
                         );
             }
@@ -6527,9 +6544,23 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
 #if LF_GIN8H_SEER_SM12 && LF_GRIDIN8H_SM12 && LF_FL8_SP_SEER_SM12 && LF_FL_SP_PASSES != 0 && LF_FL_SP_SEER != 0 && LF_FL_SEER_MEAN64 && defined(LF_AF3_MAIN_TU)
               BlackwellFuseScope bwFuseScope2(bwSeerFuse12, scale * LOG2E);
 #endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+              d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+#if LF_GATE_OUT_SM12
+                          && !go12::GATE_OUT12.in
+#endif
+                          ) ? d16v16Ent->uv : nullptr;
+#endif
               gridIn128(pair, pre, qkvg, qkvgOut, n, r0 * n, prs, tr, nullptr, nullptr, 0, 0, false, kv8, gateBias, wideIn(prs), vt8
 #if LF_VSMOOTH_SM89
                         , 0, SIZE_MAX, sm89VCorr
+#endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+#if !LF_VSMOOTH_SM89
+                        , 0, SIZE_MAX, d16v16Uv ? d16v16Ent->qkvg : nullptr
+#else
+                        , d16v16Uv ? d16v16Ent->qkvg : nullptr
+#endif
 #endif
                         );
             }
@@ -6543,10 +6574,20 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
 #if LF_GIN8H_SEER_SM12 && LF_GRIDIN8H_SM12 && LF_FL8_SP_SEER_SM12 && LF_FL_SP_PASSES != 0 && LF_FL_SP_SEER != 0 && LF_FL_SEER_MEAN64 && defined(LF_AF3_MAIN_TU)
           BlackwellFuseScope bwFuseScope3(bwSeerFuse12, scale * LOG2E);
 #endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+          d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+#if LF_GATE_OUT_SM12
+                      && !go12::GATE_OUT12.in
+#endif
+                      ) ? d16v16Ent->uv : nullptr;
+#endif
           gridIn128(pair, pre, qkvg, qkvgOut, n, 0, pairs, tr, Wh(wb), bias, heads, stride, tr && swapBias, kv8, gateBias,
                     wideIn(pairs), vt8, r0 * n, r0 * n + prs
 #if LF_VSMOOTH_SM89
                     , sm89VCorr
+#endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+                    , d16v16Uv ? d16v16Ent->qkvg : nullptr
 #endif
                     );
         } else {
@@ -6556,9 +6597,23 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
 #if LF_GIN8H_SEER_SM12 && LF_GRIDIN8H_SM12 && LF_FL8_SP_SEER_SM12 && LF_FL_SP_PASSES != 0 && LF_FL_SP_SEER != 0 && LF_FL_SEER_MEAN64 && defined(LF_AF3_MAIN_TU)
           BlackwellFuseScope bwFuseScope4(bwSeerFuse12, scale * LOG2E);
 #endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+          d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+#if LF_GATE_OUT_SM12
+                      && !go12::GATE_OUT12.in
+#endif
+                      ) ? d16v16Ent->uv : nullptr;
+#endif
           gridIn128(pair, pre, qkvg, qkvgOut, n, r0 * n, prs, tr, nullptr, nullptr, 0, 0, false, kv8, gateBias, wideIn(prs), vt8
 #if LF_VSMOOTH_SM89
                          , 0, SIZE_MAX, sm89VCorr
+#endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+#if !LF_VSMOOTH_SM89
+                         , 0, SIZE_MAX, d16v16Uv ? d16v16Ent->qkvg : nullptr
+#else
+                         , d16v16Uv ? d16v16Ent->qkvg : nullptr
+#endif
 #endif
                          );
         }
@@ -6740,6 +6795,15 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
 #endif
           sparsegrid80::launch(qkvgOut, bias, stride, gathered, n, rows, scale, spMeta, spBias,
                                LF_SPARSE_GRID80_QB16 ? fl90::pvOvfDev() : nullptr, STREAM);
+          CK(cudaGetLastError());
+        }
+#endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
+        else if (d16v16Uv && !q8 && (MASK_ALL_ONES || !mask) && !fl90::GATE_OUT.in
+#if LF_GATE_OUT_SM12
+                 && !go12::GATE_OUT12.in
+#endif
+                 && triattn_d16v16::launch(qkvgOut, bias, stride, d16v16Uv, gathered, n, heads, rows, scale, nullptr, STREAM)) {
           CK(cudaGetLastError());
         }
 #endif
