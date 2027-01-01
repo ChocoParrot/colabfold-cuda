@@ -15,6 +15,7 @@
 #include "../af3/src/kshard.h"
 #include "../ef2/src/ops.cuh"
 #include "../af3/src/flash.cuh"   // (the attention on --fast, one chain)
+#include "esmc_asvd.h"
 
 #ifndef PLM_ESMC_OPT
 #define PLM_ESMC_OPT 1
@@ -1411,6 +1412,9 @@ inline void towerGemmFp8(const half* xh, const std::string& w, float* Y, size_t 
 }
 inline void towerGemmPre(const half* xh, const std::string& w, float* Y, size_t rows, int in, int out, float beta = 0.f,
                          float alpha = 1.f) {
+#if LF_ESMC_ASVD
+  if (esmc_asvd::tryGemmPre(xh, w, Y, rows, in, out, beta, alpha)) return;
+#endif
   if (TOWER_FP8 == 1) { towerGemmFp8(xh, w, Y, rows, in, out, beta, alpha); return; }
   if (const std::string k = towerKey(w); M.isResident(k)) {
     ResidentInt8 r = M.residentInt8(k);
@@ -1624,11 +1628,12 @@ inline void flushEsmcPending(EsmcPending& p, float* x) {
 inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const float2* cosSin = nullptr,
                       bool preAttnNorm = false, const std::function<void(float*)>& afterAttention = {}, bool bf16 = false,
                       const std::vector<EsmcChainBatch>* chainRuns = nullptr, EsmcPending* pendOut = nullptr,
-                      bool forceChainFlash = false) {
+                      bool forceChainFlash = false, const int* ids = nullptr) {
 #else
 inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const float2* cosSin = nullptr,
                       bool preAttnNorm = false, const std::function<void(float*)>& afterAttention = {}, bool bf16 = false,
-                      const std::vector<EsmcChainBatch>* chainRuns = nullptr, bool forceChainFlash = false) {
+                      const std::vector<EsmcChainBatch>* chainRuns = nullptr, bool forceChainFlash = false,
+                      const int* ids = nullptr) {
 #endif
   std::string B = "blocks/" + std::to_string(layer) + "/";
   size_t R = e.rows; int C = e.model;
@@ -1665,9 +1670,17 @@ inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const 
     }
   } else if (useHalf) {
     qkv = scratch<float>("esmc.qkv", R * 3 * C);
+#if LF_ESMC_ASVD
+    if (!(layer == 0 && !preAttnNorm && ids && esmc_asvd::tryL0QkvLut(ids, qkv, R, 3 * C))) {
+      half* xnh = scratch<half>("esmc.xnh", R * C);
+      if (!preAttnNorm) layerNorm<half>(x, xnh, R, C, Cw(B + "attn_norm/scale"), Cw(B + "attn_norm/offset"));
+      towerGemmPre(xnh, B + "qkv/weights", qkv, R, C, 3 * C);
+    }
+#else
     half* xnh = scratch<half>("esmc.xnh", R * C);
     if (!preAttnNorm) layerNorm<half>(x, xnh, R, C, Cw(B + "attn_norm/scale"), Cw(B + "attn_norm/offset"));
     towerGemmPre(xnh, B + "qkv/weights", qkv, R, C, 3 * C);
+#endif
   } else if (bf16) {
     qkv = scratch<float>("esmc.qkv", R * 3 * C);
     auto* xnb = scratch<__nv_bfloat16>("esmc.xnb", R * C);
@@ -1934,7 +1947,7 @@ inline void esmcTower(const Esmc& e, const int* ids, const int* seq, const std::
     onState(l, x);
     if (l == lastState) return;
     const bool nextCanFuse = useFc2Fuse && (l + 1 < e.layers) && (shimXn || (matchFold && l + 1 != lastState));
-    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, nextCanFuse ? &pend : nullptr, useExt);
+    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, nextCanFuse ? &pend : nullptr, useExt, ids);
   }
   flushEsmcPending(pend, x);
 #else
@@ -1963,7 +1976,7 @@ inline void esmcTower(const Esmc& e, const int* ids, const int* seq, const std::
     }
     onState(l, x);
     if (l == lastState) return;
-    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, useExt);
+    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, useExt, ids);
   }
 #endif
   float* last = scratch<float>("esmc.last", R * C);

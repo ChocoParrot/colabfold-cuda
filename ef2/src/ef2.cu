@@ -1106,7 +1106,7 @@ static int foldMain(int argc, char** argv) {
   SHORT_PAIR_TIMES = 18;
   bool savePlm = false, saveEmbeddings = false, embeddingsOnly = false;
   std::string scoreList;
-  std::string weights, foldBundle, esmcBundle, oracle, out = "fold.pdb", loadPairPath; uint64_t seed = 0; SamplerSettings sampler; bool waitInput = false, waitForever = false, profile = false, stepsGiven = false; std::string warmShape, serveDir; int passes = 0; bool defaults = false; bool seedGiven = false; int samples = 1;
+  std::string weights, foldBundle, esmcBundle, oracle, out = "fold.pdb", loadPairPath, asvdPath; uint64_t seed = 0; SamplerSettings sampler; bool waitInput = false, waitForever = false, profile = false, stepsGiven = false; std::string warmShape, serveDir; int passes = 0; bool defaults = false; bool seedGiven = false; int samples = 1;
   // one precision path; --f32 is the float32 reference path the oracles hold to 1e-6, for the gates
   { bool ex = false;   // (--f32: the float32 reference path; processSettings turns --exact into it and drops --fast)
     for (int i = 2; i < argc; ++i) ex |= !strcmp(argv[i], "--f32");
@@ -1125,6 +1125,12 @@ static int foldMain(int argc, char** argv) {
     }
     else if (!strncmp(argv[i], "--out=", 6)) out = argv[i] + 6;
     else if (!strcmp(argv[i], "--f32")) {}   // (above)
+#if LF_ESMC_ASVD
+    else if (!strncmp(argv[i], "--asvd=", 7)) {
+      if (!argv[i][7]) { fprintf(stderr, "--asvd requires a path\n"); return 1; }
+      asvdPath = argv[i] + 7;
+    }
+#endif
     else if (!strcmp(argv[i], "--wait-input")) waitInput = true;     // start up while the input is still being exported
     else if (!strcmp(argv[i], "--wait-input=0")) waitInput = waitForever = true;   // ...with no timeout (the standalone mode: its own featuriser)
     else if (!strncmp(argv[i], "--warm=", 7)) warmShape = argv[i] + 7;    // T,A: fold a synthetic input of that size meanwhile
@@ -1203,6 +1209,9 @@ static int foldMain(int argc, char** argv) {
     }
     if (needEsmc) M.loadBundle(esmcBundle, "c", nullptr, "esmc/blocks/");
   }
+#if LF_ESMC_ASVD
+  if (!asvdPath.empty() && needEsmc && FAST) esmc_asvd::load(asvdPath);
+#endif
   const int weightSegs = (int)M.segs.size();
   CB(cublasCreate(&H)); CB(cublasSetStream(H, STREAM));
   { void* ws; CK(cudaMalloc(&ws, 64 << 20)); CB(cublasSetWorkspace(H, ws, 64 << 20)); }   // graph capture needs it

@@ -249,7 +249,7 @@ static int run(int argc, char** argv) {
   size_t directStageMb = LF_PLM_DIRECT_STAGE_MB;
   bool statsOn = false;
 #endif
-  std::string model, input, sequence, fasta, bundle, home, out = "plm", layerArg, saeDir, headFile;
+  std::string model, input, sequence, fasta, bundle, home, out = "plm", layerArg, saeDir, headFile, asvdPath;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     if (a == "--help" || a == "-h") { fputs(USAGE, stdout); return 0; }
@@ -295,6 +295,12 @@ static int run(int argc, char** argv) {
     else if (a == "--stats") statsOn = true;
 #endif
     else if (a == "--f32") exact = true;
+#if LF_ESMC_ASVD
+    else if (!a.find("--asvd=")) {
+      if (a.size() == 7) throw std::runtime_error(std::string("--asvd requires a path\n") + USAGE);
+      asvdPath = a.substr(7);
+    }
+#endif
     else throw std::runtime_error("unknown option: " + a + "\n" + USAGE);
   }
   const bool esm2Model = model == "esm2-3b";
@@ -350,6 +356,9 @@ static int run(int argc, char** argv) {
   FAST = !exact;
   if (esm2Model) M.loadBundle(bundle, "e", nullptr, "esm2/blocks/");
   else M.loadBundle(bundle, "c", nullptr, "esmc/blocks/");
+#if LF_ESMC_ASVD
+  if (!asvdPath.empty() && !esm2Model && FAST) esmc_asvd::load(asvdPath);
+#endif
   if (esm2Model) {
     auto t = esm2::tower();
     if (t.C != width || t.layers != 36 || t.ffn != 10240) throw std::runtime_error("expected Chai-1's ESM2 3B bundle");
