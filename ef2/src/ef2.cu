@@ -1125,6 +1125,26 @@ static int foldMain(int argc, char** argv) {
     }
     else if (!strncmp(argv[i], "--out=", 6)) out = argv[i] + 6;
     else if (!strcmp(argv[i], "--f32")) {}   // (above)
+#if LF_ESMC_DEPTH_SKIP
+    else if (!strncmp(argv[i], "--skip-ffn=", 11)) {
+      if (!esmc_depth_skip::parseLayerList(argv[i] + 11, esmc_depth_skip::config().skipFfnLo, esmc_depth_skip::config().skipFfnHi)) {
+        fprintf(stderr, "--skip-ffn= expects comma-separated layer indices in [0, 127]\n"); return 1;
+      }
+      esmc_depth_skip::config().enabled = true;
+    }
+    else if (!strncmp(argv[i], "--skip-attn=", 12)) {
+      if (!esmc_depth_skip::parseLayerList(argv[i] + 12, esmc_depth_skip::config().skipAttnLo, esmc_depth_skip::config().skipAttnHi)) {
+        fprintf(stderr, "--skip-attn= expects comma-separated layer indices in [0, 127]\n"); return 1;
+      }
+      esmc_depth_skip::config().enabled = true;
+    }
+    else if (!strncmp(argv[i], "--reuse-ao=", 11)) {
+      if (!esmc_depth_skip::parseLayerList(argv[i] + 11, esmc_depth_skip::config().reuseAoLo, esmc_depth_skip::config().reuseAoHi)) {
+        fprintf(stderr, "--reuse-ao= expects comma-separated layer indices in [0, 127]\n"); return 1;
+      }
+      esmc_depth_skip::config().enabled = true;
+    }
+#endif
     else if (!strcmp(argv[i], "--wait-input")) waitInput = true;     // start up while the input is still being exported
     else if (!strcmp(argv[i], "--wait-input=0")) waitInput = waitForever = true;   // ...with no timeout (the standalone mode: its own featuriser)
     else if (!strncmp(argv[i], "--warm=", 7)) warmShape = argv[i] + 7;    // T,A: fold a synthetic input of that size meanwhile
@@ -1173,6 +1193,12 @@ static int foldMain(int argc, char** argv) {
   // (a float32 export carries the tower; af3-any-model's checkpoint names it beside: --esmc-weights=)
   if (!weights.empty() && !lf::isFloat32ExportOrExit(weights)) { foldBundle = weights; weights.clear(); }
   const bool needEsmc = loadPairPath.empty();
+#if LF_ESMC_DEPTH_SKIP
+  if (esmc_depth_skip::config().enabled && (!FAST || !needEsmc)) {
+    fprintf(stderr, "--skip-ffn/--skip-attn/--reuse-ao require fast ESM-C path\n");
+    return 1;
+  }
+#endif
   if (weights.empty() ? foldBundle.empty() || (needEsmc && esmcBundle.empty()) : !esmcBundle.empty()) {
     fprintf(stderr, "--weights=<dir> and --esmc-weights=<dir> (af3-any-model's files), or --weights=<a float32 export>\n");
     return 1;
