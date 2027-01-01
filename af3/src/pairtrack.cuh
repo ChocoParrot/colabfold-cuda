@@ -2,6 +2,7 @@
 // shared by the pairformer, the MSA stack and the template stack. Transcribed from
 // cpu/af3/trunk/pairformer.js; generic in channels, heads and head width.
 #pragma once
+#include "trimul_mkpool.h"
 #include "toutw16_384.h"
 #include "kshard.h"
 #include "q16bytes.h"
@@ -2794,12 +2795,30 @@ inline void triangleFused128(float* pair, const float* mask, int n, int np, size
   // bf16 arm. A forced LF_TRI_AB_SCALE_LOG2=0 gives an unscaled probe for the overflow check.
   constexpr int SCL = bf16ab ? 0 : SCALE;
   constexpr float abScale = 1.f / (float)(1u << SCL);
+#if LF_TRIMUL_MKPOOL && defined(LF_AF3_MAIN_TU)
+  bool mkPooled = false;
+  if (!SCRATCH_NS && sparseAllowed() && !fl90::PV_HACC_OFF && !fl90::PV_HACC_HOLD &&
+      trimul_mkpool::wantLayer(pre.c_str(), np, cs, C, cudaType<AB>(), cudaType<PB>())) {
+    const size_t mkBytes = trimul_mkpool::scratchBytes(np, C);
+    unsigned char* mkBuf = scratch<unsigned char>(trimul_mkpool::workKey, mkBytes, false);
+    if (mkBuf) {
+      mkPooled = trimul_mkpool::run(H, STREAM, outgoing, np, cs, C, alpha * abScale, ab, bb, pb,
+                                    cudaType<AB>(), cudaType<PB>(),
+                                    W(pre + ".centerNormScale"), Wh(pre + ".outputProjection"),
+                                    mkBuf, mkBytes);
+    }
+  }
+  if (!mkPooled) {
+#endif
 #if LF_TRI_CHROUTE_Q4 && defined(LF_AF3_MAIN_TU)
   bool routed = false;
   if constexpr (bf16ab) routed = trimul_chroute_q4::tryProduct(pre, outgoing, np, cs, C, C, alpha, ab, bb, pb);
   if (!routed)
 #endif
     triContractBf16(outgoing, np, cs, C, alpha * abScale, ab, bb, pb, false, cudaType<AB>(), cudaType<PB>());
+#if LF_TRIMUL_MKPOOL && defined(LF_AF3_MAIN_TU)
+  }
+#endif
   TriOutAux<PB, false> aux = nullptr;
   if constexpr (!bf16ab) {
     // The caller excludes held jobs and ensures this slot exists before capture.

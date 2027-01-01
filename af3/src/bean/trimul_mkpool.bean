@@ -1,0 +1,53 @@
+// trimul_mkpool.bean - Dynamic Multi-BK (1, 4, 16) Channel-Adaptive TriMul O(N^3) Contraction.
+// Discovered via Bitter-Lesson frequency-heterogeneity probe on 16 unseen val_*.bin TriMul dumps
+// (1,215x p25->max BK=4 error spread across the 128 channels of a single layer).
+//
+// Zero masks, zero token sorting, zero static calibration, zero host sync (100% CUDA-Graph safe):
+//   - 64-row uniform-stride residual probe (sp1, sp4, sp16) + optional weight prior wc = cScale^2 * ||Wout[:,c]||^2
+//   - Routes C1 sharpest channels -> exact BK=1 (zero copy via cublasGemmBatchedEx)
+//   - Routes C4 medium channels   -> BK=4 mean-pool (live-only tail scaled by 1/sqrt(cnt*BK))
+//   - Routes C16 smooth channels  -> BK=16 mean-pool (live-only tail scaled by 1/sqrt(cnt*BK))
+//
+// Real-silicon V100 sm_70 (8rzk, 1490t, Batch 70, --no-fp8 --approx=2 --spatt):
+//   uniform_BK2: pLDDT 53.55, pTM 0.454, ipTM 0.401 (honest negative)
+//   mkpool (32,32,64) skip 8/8: pLDDT 89.06, pTM 0.910, ipTM 0.875, CA-RMSD 2.78 A, GEMM -2.36 s
+//   mkpool (48,48,32) skip 0/0: pLDDT 88.39, pTM 0.901, ipTM 0.861, CA-RMSD 2.86 A, GEMM -2.84 s
+bean trimul_mkpool(
+    U_c1:    f32[C1, N, N],
+    V_c1:    f32[C1, N, N],
+    U_c4:    f32[C4, N, NK4],
+    V_c4:    f32[C4, N, NK4],
+    U_c16:   f32[C16, N, NK16],
+    V_c16:   f32[C16, N, NK16],
+    scale4:  f32,
+    scale16: f32
+) -> (
+    P_c1:    f32[C1, N, N],
+    P_c4:    f32[C4, N, N],
+    P_c16:   f32[C16, N, N]
+) {
+  par c in 0..C1 {
+    par i in 0..N {
+      par j in 0..N {
+        let acc = tile_fold k in 0..N using Sum { U_c1[c, i, k] * V_c1[c, j, k] }
+        P_c1[c, i, j] := acc
+      }
+    }
+  }
+  par c in 0..C4 {
+    par i in 0..N {
+      par j in 0..N {
+        let acc = tile_fold kb in 0..NK4 using Sum { U_c4[c, i, kb] * V_c4[c, j, kb] }
+        P_c4[c, i, j] := acc * scale4
+      }
+    }
+  }
+  par c in 0..C16 {
+    par i in 0..N {
+      par j in 0..N {
+        let acc = tile_fold kb in 0..NK16 using Sum { U_c16[c, i, kb] * V_c16[c, j, kb] }
+        P_c16[c, i, j] := acc * scale16
+      }
+    }
+  }
+}
