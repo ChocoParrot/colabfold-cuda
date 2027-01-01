@@ -84,12 +84,15 @@ __global__ void dacSelectColsK(const float* __restrict__ energy,
                                int I, int kTarget, float eps)
 #if LF_OWN(0)
 {
-  __shared__ unsigned int hist[256];
+  // Bins 0..255 hold finite log1pf(energy); bin 256 is reserved exclusively for non-finite (NaN/Inf)
+  // columns so they ALWAYS strictly beat every finite column in two-phase priority compaction!
+  __shared__ unsigned int hist[257];
   __shared__ float sMax, sTot;
-  __shared__ float binSum[256];
-  __shared__ int sThr, sKeff, sWCnt[8];
+  __shared__ float binSum[257];
+  __shared__ int sThr, sKeff, sRem, sWCnt[8];
   const int tid = threadIdx.x;
   if (tid < 256) { hist[tid] = 0u; binSum[tid] = 0.f; }
+  if (tid == 0) { hist[256] = 0u; binSum[256] = 0.f; }
   __syncthreads();
 
   float mx = 0.f, tot = 0.f;
@@ -117,64 +120,76 @@ __global__ void dacSelectColsK(const float* __restrict__ energy,
     if (tid == 0) *kEffOut = 0;
     return;
   }
-  const float mx_unused = mx; (void)mx_unused;
-  float lmax = logf(1.f + fmaxf(sMax, 0.f));
+  // Use log1pf consistently for lmax and both bin passes so tiny FP16 energies (e.g. 2^-26)
+  // never round (1.f + e) -> 1.f and collapse into bin 0!
+  const float lmax = log1pf(fmaxf(sMax, 0.f));
   const float inv = (lmax > 0.f) ? (255.f / lmax) : 0.f;
   for (int i = tid; i < I; i += 256) {
     const float e = energy[i];
-    const int b = !isfinite(e) ? 255 : min(255, max(0, (int)(logf(1.f + fmaxf(0.f, e)) * inv)));
+    const int b = !isfinite(e) ? 256 : min(255, max(0, (int)(log1pf(fmaxf(0.f, e)) * inv)));
     atomicAdd(hist + b, 1u);
     if (eps > 0.f && isfinite(e)) atomicAdd(binSum + b, fmaxf(0.f, e));
   }
   __syncthreads();
 
   if (tid == 0) {
-    int tb = 255, kCap = kTarget;
+    int tb = 256, kCap = kTarget, takenAbove = 0;
     if (eps > 0.f) {
       if (sTot <= 0.f) {
-        tb = 256;
+        tb = 257;
         kCap = 0;
       } else {
         const float need = (1.f - eps) * sTot;
         float acc = 0.f;
         int taken = 0;
-        for (int b = 255; b >= 0; --b) {
+        for (int b = 256; b >= 0; --b) {
           acc += binSum[b];
           taken += (int)hist[b];
           tb = b;
           if (acc >= need) break;
         }
         int kRound = ((taken + 63) / 64) * 64;
-        if (kRound >= (I * 3) / 4 || kRound <= 0) { tb = 256; kCap = 0; }
-        else kCap = kRound;
+        if (kRound >= (I * 3) / 4 || kRound <= 0) { tb = 257; kCap = 0; }
+        else {
+          kCap = kRound;
+          for (int b = 256; b > tb; --b) takenAbove += (int)hist[b];
+        }
       }
     } else {
       int taken = 0;
-      for (int b = 255; b >= 0; --b) {
+      for (int b = 256; b >= 0; --b) {
         if (taken + (int)hist[b] > kTarget) break;
         taken += (int)hist[b];
         tb = b;
       }
       if (taken < kTarget && tb > 0) --tb;
+      takenAbove = 0;
+      for (int b = 256; b > tb; --b) takenAbove += (int)hist[b];
     }
     sThr = tb;
     sKeff = kCap;
+    sRem = max(0, kCap - takenAbove);
     *kEffOut = kCap;
   }
   __syncthreads();
   const int tb = sThr;
   const int kEff = sKeff;
+  const int remQuota = sRem;
   if (kEff <= 0) return;
 
-  // Deterministic ascending-index compaction via warp ballot scan (zero non-deterministic atomics!).
+  // Deterministic two-phase priority compaction (PLUMB #2285 fix):
+  //   Phase 1: admit ALL strictly higher bins (b > tb) in ascending index order.
+  //   Phase 2: fill ONLY the remaining quota (kEff - count(b > tb)) from boundary bin (b == tb)
+  //            in ascending index order -> the largest channel ALWAYS survives regardless of index!
+  // Note: fixed-fraction mode (eps == 0) is bit-exact deterministic (zero float atomics).
   int base = 0;
   for (int i0 = 0; i0 < I; i0 += 256) {
     const int i = i0 + tid;
     bool sel = false;
     if (i < I) {
       const float e = energy[i];
-      const int b = !isfinite(e) ? 255 : min(255, max(0, (int)(logf(1.f + fmaxf(0.f, e)) * inv)));
-      sel = (b >= tb);
+      const int b = !isfinite(e) ? 256 : min(255, max(0, (int)(log1pf(fmaxf(0.f, e)) * inv)));
+      sel = (b > tb);
     }
     const unsigned mask = __ballot_sync(0xffffffffu, sel);
     if (lane == 0) sWCnt[wid] = __popc(mask);
@@ -191,10 +206,34 @@ __global__ void dacSelectColsK(const float* __restrict__ energy,
     base += stepTotal;
     __syncthreads();
   }
-  // If fewer than kEff passed threshold, pad remaining slots deterministically with channel 0? No:
-  // reduce kEff to actual base? Safe padding is zeroed in gather or copy distinct unused index?
-  // Better: fill remaining slots with -1 so gatherCols writes 0.0 (zero bias, exact contribution!).
-  for (int p = base + tid; p < kEff; p += 256) idxOut[p] = -1;
+  int bndTaken = 0;
+  for (int i0 = 0; i0 < I; i0 += 256) {
+    if (bndTaken >= remQuota) break;
+    const int i = i0 + tid;
+    bool sel = false;
+    if (i < I) {
+      const float e = energy[i];
+      const int b = !isfinite(e) ? 256 : min(255, max(0, (int)(log1pf(fmaxf(0.f, e)) * inv)));
+      sel = (b == tb);
+    }
+    const unsigned mask = __ballot_sync(0xffffffffu, sel);
+    if (lane == 0) sWCnt[wid] = __popc(mask);
+    __syncthreads();
+    int wOff = bndTaken;
+    for (int w = 0; w < wid; ++w) wOff += sWCnt[w];
+    int stepTotal = 0;
+    for (int w = 0; w < 8; ++w) stepTotal += sWCnt[w];
+    if (sel) {
+      const int rank = __popc(mask & ((1u << lane) - 1u));
+      const int localSlot = wOff + rank;
+      const int slot = base + localSlot;
+      if (localSlot < remQuota && slot < kEff) idxOut[slot] = i;
+    }
+    bndTaken += stepTotal;
+    __syncthreads();
+  }
+  const int filled = min(kEff, base + min(bndTaken, remQuota));
+  for (int p = filled + tid; p < kEff; p += 256) idxOut[p] = -1;
 }
 #else
 ;
