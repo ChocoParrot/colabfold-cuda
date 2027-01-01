@@ -1198,6 +1198,14 @@ static int foldMain(int argc, char** argv) {
     fprintf(stderr, "--skip-ffn/--skip-attn/--reuse-ao require fast ESM-C path\n");
     return 1;
   }
+  if (esmc_depth_skip::config().hasOverlap()) {
+    fprintf(stderr, "--skip-attn and --reuse-ao cannot name the same layer\n");
+    return 1;
+  }
+  if (esmc_depth_skip::config().hasLeadingReuse()) {
+    fprintf(stderr, "--reuse-ao cannot precede the first computed attention layer\n");
+    return 1;
+  }
 #endif
   if (weights.empty() ? foldBundle.empty() || (needEsmc && esmcBundle.empty()) : !esmcBundle.empty()) {
     fprintf(stderr, "--weights=<dir> and --esmc-weights=<dir> (af3-any-model's files), or --weights=<a float32 export>\n");

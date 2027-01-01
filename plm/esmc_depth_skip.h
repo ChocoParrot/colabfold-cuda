@@ -29,6 +29,7 @@ struct Config {
   uint64_t skipAttnLo = 0, skipAttnHi = 0;
   uint64_t reuseAoLo = 0, reuseAoHi = 0;
   bool hasPrevAo = false;
+  size_t attnComputed = 0, attnSaved = 0, attnReused = 0;
 
   static void setBit(uint64_t& lo, uint64_t& hi, int l) {
     if (l >= 0 && l < 64) lo |= (uint64_t(1) << l);
@@ -43,11 +44,26 @@ struct Config {
   bool skipAttn(int l) const { return enabled && getBit(skipAttnLo, skipAttnHi, l); }
   bool reuseAo(int l) const { return enabled && getBit(reuseAoLo, reuseAoHi, l); }
   bool anyReuseAo() const { return enabled && (reuseAoLo || reuseAoHi); }
-  bool needsSaveAo(int l) const {
-    if (!anyReuseAo() || skipAttn(l) || reuseAo(l)) return false;
+  bool hasFutureReuse(int l) const {
+    if (!anyReuseAo()) return false;
     for (int j = l + 1; j < 128; ++j) {
       if (reuseAo(j)) return true;
       if (!skipAttn(j)) return false;
+    }
+    return false;
+  }
+  bool needsSaveAo(int l, bool actuallyComputed) const {
+    return actuallyComputed && hasFutureReuse(l);
+  }
+  void resetStats() { hasPrevAo = false; attnComputed = 0; attnSaved = 0; attnReused = 0; }
+  bool hasOverlap() const {
+    return ((skipAttnLo & reuseAoLo) | (skipAttnHi & reuseAoHi)) != 0u;
+  }
+  bool hasLeadingReuse() const {
+    if (!anyReuseAo()) return false;
+    for (int l = 0; l < 128; ++l) {
+      if (skipAttn(l)) continue;
+      return reuseAo(l);
     }
     return false;
   }

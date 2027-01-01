@@ -320,6 +320,10 @@ static int run(int argc, char** argv) {
 #if LF_ESMC_DEPTH_SKIP
   if (esmc_depth_skip::config().enabled && (exact || !esmcModel))
     throw std::runtime_error("--skip-ffn/--skip-attn/--reuse-ao require ESM-C on the fast path (incompatible with --f32)");
+  if (esmc_depth_skip::config().hasOverlap())
+    throw std::runtime_error("--skip-attn and --reuse-ao cannot name the same layer");
+  if (esmc_depth_skip::config().hasLeadingReuse())
+    throw std::runtime_error("--reuse-ao cannot precede the first computed attention layer");
 #endif
   if (normalize && saeDir.empty()) throw std::runtime_error("--sae-normalize requires --sae=DIR");
   if (!saeDir.empty() && (!esmcModel || graph))
