@@ -67,6 +67,21 @@ struct Config {
     }
     return false;
   }
+  static int maxBit(uint64_t lo, uint64_t hi) {
+    if (hi) return 64 + 63 - __builtin_clzll(hi);
+    if (lo) return 63 - __builtin_clzll(lo);
+    return -1;
+  }
+  const char* checkDepth(int numLayers, int& badLayer) const {
+    if (!enabled) return nullptr;
+    int m = maxBit(skipFfnLo, skipFfnHi);
+    if (m >= numLayers) { badLayer = m; return "--skip-ffn"; }
+    m = maxBit(skipAttnLo, skipAttnHi);
+    if (m >= numLayers) { badLayer = m; return "--skip-attn"; }
+    m = maxBit(reuseAoLo, reuseAoHi);
+    if (m >= numLayers) { badLayer = m; return "--reuse-ao"; }
+    return nullptr;
+  }
 };
 
 inline Config& config() {

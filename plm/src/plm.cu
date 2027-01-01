@@ -381,6 +381,15 @@ static int run(int argc, char** argv) {
   } else if (!M.has(towerKey("final_norm/scale")) || lenW(towerKey("final_norm/scale")) != (size_t)width ||
              !M.has(towerKey("blocks/" + std::to_string(layers - 1) + "/attn_norm/scale")))
     throw std::runtime_error("ESM-C weights and model disagree");
+#if LF_ESMC_DEPTH_SKIP
+  if (esmcModel) {
+    int badLayer = -1;
+    if (const char* flag = esmc_depth_skip::config().checkDepth(layers, badLayer))
+      throw std::runtime_error(std::string(flag) + " layer " + std::to_string(badLayer) +
+                               " is out of range for " + model + " (" + std::to_string(layers) +
+                               " layers; valid indices 0.." + std::to_string(layers - 1) + ")");
+  }
+#endif
   if (head && lenW(esm2Model ? "e/esm2/embed/weights" : towerKey("embed/weights")) < (size_t)33 * width)
     throw std::runtime_error("missing mask token in tower embeddings");
   CB(cublasCreate(&H));

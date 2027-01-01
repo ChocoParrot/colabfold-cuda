@@ -378,6 +378,16 @@ static int foldInput(const Opts& o, bool warm, size_t residentLimit = 0) {
   // 0.912871): derived, not read - tools/export_esmc_model.py wrote 1.0 for every tower and the published 300M bundle
   // carries it (its language-model pair 8.1e-3 from biohub's with 1.0, 2.2e-3 derived, on Metal: metal/README.md)
   const int layers = blobLayers;
+#if LF_ESMC_DEPTH_SKIP
+  {
+    int badLayer = -1;
+    if (const char* flag = esmc_depth_skip::config().checkDepth(layers, badLayer)) {
+      fprintf(stderr, "%s layer %d is out of range for this tower (%d layers; valid indices 0..%d)\n",
+              flag, badLayer, layers, layers - 1);
+      return 1;
+    }
+  }
+#endif
   const int width = (int)dimOf(towerKey("embed/weights"), 1);
   Esmc e{(int)M.meta("meta/lm_rows"), width, width / 64, (int)dimOf(towerKey("blocks/0/fc2/weights"), 0),
          layers, (int)M.meta("meta/pairChannels"), (float)sqrt(layers / 36.0)};
