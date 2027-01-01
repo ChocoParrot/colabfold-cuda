@@ -1628,12 +1628,19 @@ inline void flushEsmcPending(EsmcPending& p, float* x) {
 inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const float2* cosSin = nullptr,
                       bool preAttnNorm = false, const std::function<void(float*)>& afterAttention = {}, bool bf16 = false,
                       const std::vector<EsmcChainBatch>* chainRuns = nullptr, EsmcPending* pendOut = nullptr,
-                      bool forceChainFlash = false, const int* ids = nullptr) {
+                      bool forceChainFlash = false
+#if LF_ESMC_ASVD
+                      , const int* ids = nullptr
+#endif
+                      ) {
 #else
 inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const float2* cosSin = nullptr,
                       bool preAttnNorm = false, const std::function<void(float*)>& afterAttention = {}, bool bf16 = false,
-                      const std::vector<EsmcChainBatch>* chainRuns = nullptr, bool forceChainFlash = false,
-                      const int* ids = nullptr) {
+                      const std::vector<EsmcChainBatch>* chainRuns = nullptr, bool forceChainFlash = false
+#if LF_ESMC_ASVD
+                      , const int* ids = nullptr
+#endif
+                      ) {
 #endif
   std::string B = "blocks/" + std::to_string(layer) + "/";
   size_t R = e.rows; int C = e.model;
@@ -1947,7 +1954,11 @@ inline void esmcTower(const Esmc& e, const int* ids, const int* seq, const std::
     onState(l, x);
     if (l == lastState) return;
     const bool nextCanFuse = useFc2Fuse && (l + 1 < e.layers) && (shimXn || (matchFold && l + 1 != lastState));
-    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, nextCanFuse ? &pend : nullptr, useExt, ids);
+    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, nextCanFuse ? &pend : nullptr, useExt
+#if LF_ESMC_ASVD
+              , ids
+#endif
+              );
   }
   flushEsmcPending(pend, x);
 #else
@@ -1976,7 +1987,11 @@ inline void esmcTower(const Esmc& e, const int* ids, const int* seq, const std::
     }
     onState(l, x);
     if (l == lastState) return;
-    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, useExt, ids);
+    esmcBlock(e, x, seq, l, cosSin, foldNorm, {}, false, activeRuns, useExt
+#if LF_ESMC_ASVD
+              , ids
+#endif
+              );
   }
 #endif
   float* last = scratch<float>("esmc.last", R * C);
