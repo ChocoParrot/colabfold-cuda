@@ -498,6 +498,17 @@ gopoolFaWmma64Sm70K(const __half* __restrict__ qkvg,
   float m0 = -INFINITY, m1 = -INFINITY, l0 = 0.f, l1 = 0.f;
   bool firstTile = true;
 
+  // Exact block-aligned partition [locLo, locHi] (inclusive) rounded OUT to P=16 boundaries:
+  // guarantees every token r in [0, N) contributes to EXACTLY ONE of local or shared (no double-count
+  // and no vanished boundary tokens across all 16 query phases, odd tails, and point outliers).
+  auto locRange = [&](int gr, int& lo, int& hi) {
+    lo = max(0, ((gr - W) / 16) * 16);
+    hi = min(N, ((gr + W + 16) / 16) * 16) - 1;
+  };
+  int lo0 = 0, hi0 = 0, lo1 = 0, hi1 = 0;
+  locRange(gr0, lo0, hi0);
+  locRange(gr1, lo1, hi1);
+
   auto runTile = [&](bool isShared, int k0, int validK) {
     wmma::fragment<wmma::accumulator, 16, 16, 16, float> sFrag[NT];
     #pragma unroll
@@ -521,8 +532,8 @@ gopoolFaWmma64Sm70K(const __half* __restrict__ qkvg,
         if (kp == -2) { ok0 = false; ok1 = false; }
         else {
           if (kp >= 0) {
-            if (abs(gr0 - kp) <= W) ok0 = false;
-            if (abs(gr1 - kp) <= W) ok1 = false;
+            if (kp >= lo0 && kp <= hi0) ok0 = false;
+            if (kp >= lo1 && kp <= hi1) ok1 = false;
           }
           const float lw = sLW[lc] * kLog2e, kv = sKV[lc] * kLog2e;
           s0 += lw + qn0 * kv;
@@ -530,8 +541,8 @@ gopoolFaWmma64Sm70K(const __half* __restrict__ qkvg,
         }
       } else {
         const int kc = k0 + lc;
-        if (abs(gr0 - kc) > W) ok0 = false;
-        if (abs(gr1 - kc) > W) ok1 = false;
+        if (kc < lo0 || kc > hi0) ok0 = false;
+        if (kc < lo1 || kc > hi1) ok1 = false;
       }
       s0 = ok0 ? s0 : -INFINITY;
       s1 = ok1 ? s1 : -INFINITY;
@@ -598,7 +609,8 @@ gopoolFaWmma64Sm70K(const __half* __restrict__ qkvg,
     __syncthreads();
   };
 
-  const int locStart = max(0, (q0 - W) & ~(BK - 1)), locEnd = min(N, q0 + BQ + W);
+  const int locStart = max(0, ((q0 - W) / 16) * 16) & ~(BK - 1);
+  const int locEnd = min(N, ((q0 + BQ - 1 + W + 16) / 16) * 16);
   for (int k0 = locStart; k0 < locEnd; k0 += BK) {
     for (int i = tid; i < BK * D / 8; i += 128) {
       int r = (i * 8) / D, c = (i * 8) % D, gr = k0 + r;
