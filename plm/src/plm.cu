@@ -249,7 +249,10 @@ static int run(int argc, char** argv) {
   size_t directStageMb = LF_PLM_DIRECT_STAGE_MB;
   bool statsOn = false;
 #endif
-  std::string model, input, sequence, fasta, bundle, home, out = "plm", layerArg, saeDir, headFile, asvdPath;
+  std::string model, input, sequence, fasta, bundle, home, out = "plm", layerArg, saeDir, headFile;
+#if LF_ESMC_ASVD
+  std::string asvdPath;
+#endif
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     if (a == "--help" || a == "-h") { fputs(USAGE, stdout); return 0; }

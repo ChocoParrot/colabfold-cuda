@@ -1106,7 +1106,11 @@ static int foldMain(int argc, char** argv) {
   SHORT_PAIR_TIMES = 18;
   bool savePlm = false, saveEmbeddings = false, embeddingsOnly = false;
   std::string scoreList;
-  std::string weights, foldBundle, esmcBundle, oracle, out = "fold.pdb", loadPairPath, asvdPath; uint64_t seed = 0; SamplerSettings sampler; bool waitInput = false, waitForever = false, profile = false, stepsGiven = false; std::string warmShape, serveDir; int passes = 0; bool defaults = false; bool seedGiven = false; int samples = 1;
+  std::string weights, foldBundle, esmcBundle, oracle, out = "fold.pdb", loadPairPath;
+#if LF_ESMC_ASVD
+  std::string asvdPath;
+#endif
+  uint64_t seed = 0; SamplerSettings sampler; bool waitInput = false, waitForever = false, profile = false, stepsGiven = false; std::string warmShape, serveDir; int passes = 0; bool defaults = false; bool seedGiven = false; int samples = 1;
   // one precision path; --f32 is the float32 reference path the oracles hold to 1e-6, for the gates
   { bool ex = false;   // (--f32: the float32 reference path; processSettings turns --exact into it and drops --fast)
     for (int i = 2; i < argc; ++i) ex |= !strcmp(argv[i], "--f32");
