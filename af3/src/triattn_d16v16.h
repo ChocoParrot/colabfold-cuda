@@ -24,6 +24,11 @@ static constexpr int QW     = 32;
 static constexpr int BK     = 16;
 static constexpr int RR     = 2;
 
+#if defined(LF_BUILD_NO_SM70) && LF_BUILD_NO_SM70
+inline bool ready() { return false; }
+inline bool launch(const half*, const half*, int, const half*, half*,
+                   int, int, size_t, float, const float*, cudaStream_t) { return false; }
+#else
 // Per-device TLS check: confirms cc == 70, native sm_70 cubin (rejecting lower-PTX stubs),
 // and static SMEM allocated. Capture-safe (read-only queries).
 bool ready();
@@ -35,6 +40,7 @@ bool ready();
 bool launch(const half* qkvg, const half* bias, int stride, const half* uv,
             half* out, int n, int heads, size_t rows, float scale,
             const float* qBias, cudaStream_t stream);
+#endif
 
 }  // namespace triattn_d16v16
 
