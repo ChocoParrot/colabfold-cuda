@@ -23,21 +23,27 @@ bool wantLayer(const char* pre, int np, size_t cs, int C, cudaDataType abd, cuda
   if (!pre || C <= 0 || C > 512 || np < LF_TRIMUL_MKPOOL_MIN_N) return false;
   if (cs != (size_t)np * (size_t)np) return false;
   if (abd != CUDA_R_16F && abd != CUDA_R_16BF) return false;
-  if (cd != CUDA_R_16F && cd != CUDA_R_16BF && cd != CUDA_R_32F) return false;
+  // Partition builds pointer strides with 2-byte elements for A, B, and P.
+  if (cd != CUDA_R_16F && cd != CUDA_R_16BF) return false;
   if (LF_TRIMUL_MKPOOL_C1 < 0 || LF_TRIMUL_MKPOOL_C4 < 0) return false;
   if (LF_TRIMUL_MKPOOL_C1 + LF_TRIMUL_MKPOOL_C4 > C) return false;
   if (pooledK(np, 16) >= np) return false;
-  // Never approximate confidence head triangles!
-  if (std::strstr(pre, "confidence") != nullptr) return false;
-  // Parse pairformer trunk block index from "trunk.pairformerBlocks.<idx>." (never touch template/MSA/conf).
-  const char* p = std::strstr(pre, "pairformerBlocks.");
-  if (!p) return false;
-  p += 17;
+  if (TRUNK_BLOCKS <= 0) return false;
+  // Match pairformer trunk prefix at start (never touch template/MSA/pairMixer/confidence stacks).
+  static constexpr const char kPrefix[] = "trunk.pairformerBlocks.";
+  static constexpr size_t kPrefixLen = sizeof(kPrefix) - 1;
+  if (std::strncmp(pre, kPrefix, kPrefixLen) != 0) return false;
+  const char* p = pre + kPrefixLen;
   if (*p < '0' || *p > '9') return false;
   int bidx = 0;
-  while (*p >= '0' && *p <= '9') { bidx = bidx * 10 + (*p - '0'); ++p; }
+  while (*p >= '0' && *p <= '9') {
+    bidx = bidx * 10 + (*p - '0');
+    if (bidx >= TRUNK_BLOCKS) return false;
+    ++p;
+  }
+  if (*p != '.') return false;
   if (bidx < LF_TRIMUL_MKPOOL_SKIP_HEAD) return false;
-  if (LF_TRIMUL_MKPOOL_SKIP_TAIL > 0 && bidx >= LF_TRIMUL_MKPOOL_NBLOCKS - LF_TRIMUL_MKPOOL_SKIP_TAIL) return false;
+  if (LF_TRIMUL_MKPOOL_SKIP_TAIL > 0 && bidx >= TRUNK_BLOCKS - LF_TRIMUL_MKPOOL_SKIP_TAIL) return false;
   return true;
 }
 
@@ -502,7 +508,12 @@ bool run(cublasHandle_t H, cudaStream_t stream, bool outgoing, int np, size_t cs
          cudaDataType abd, cudaDataType cd,
          const float* cScale, const void* wOutHalf,
          void* work, size_t workBytes) {
-  if (!work || workBytes < scratchBytes(np, C)) return false;
+  if (!work || C <= 0 || C > 512 || np < LF_TRIMUL_MKPOOL_MIN_N) return false;
+  if (cs != (size_t)np * (size_t)np || pooledK(np, 16) >= np) return false;
+  if (abd != CUDA_R_16F && abd != CUDA_R_16BF) return false;
+  if (cd != CUDA_R_16F && cd != CUDA_R_16BF) return false;
+  if (LF_TRIMUL_MKPOOL_C1 < 0 || LF_TRIMUL_MKPOOL_C4 < 0 || LF_TRIMUL_MKPOOL_C1 + LF_TRIMUL_MKPOOL_C4 > C) return false;
+  if (workBytes < scratchBytes(np, C)) return false;
   if (abd == CUDA_R_16F)
     return runTyped<half>(H, stream, outgoing, np, cs, C, alpha, a, b, p, abd, cd, cScale, wOutHalf, work, workBytes);
   return runTyped<__nv_bfloat16>(H, stream, outgoing, np, cs, C, alpha, a, b, p, abd, cd, cScale, wOutHalf, work, workBytes);

@@ -6269,6 +6269,13 @@ void runTrunk(Trunk& t, const std::function<void(const char*, const float*, size
                               "gopm.", "trunk.zBeforeMsa", "trib." });
   onSeam("z_after_msa", t.pair, pairs * t.C);
   int blocks_ = 0; while (M.has("trunk.pairformerBlocks." + std::to_string(blocks_) + ".singleChannels")) ++blocks_;
+#if LF_TRIMUL_MKPOOL
+  struct MkPoolTrunkBlocksGuard {
+    int prev;
+    explicit MkPoolTrunkBlocksGuard(int n) : prev(trimul_mkpool::TRUNK_BLOCKS) { trimul_mkpool::TRUNK_BLOCKS = n; }
+    ~MkPoolTrunkBlocksGuard() { trimul_mkpool::TRUNK_BLOCKS = prev; }
+  } mkPoolTrunkBlocksGuard(blocks_);
+#endif
   int mixer = 0; while (M.has("trunk.pairMixerBlocks." + std::to_string(mixer) + ".singleChannels")) ++mixer;
   if (!mixer) onSeam("trunk_in_single", t.single, (size_t)t.n * t.Cs);    // (Mol-1's is after its PairMixer, as the reference taps it)
   PAIR16 = t.p16;                // (the pair's storage is bf16 for the whole fold: t.p16)

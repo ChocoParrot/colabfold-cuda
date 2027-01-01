@@ -34,6 +34,8 @@
 namespace trimul_mkpool {
 
 inline constexpr const char* workKey = "tri.mkpool";
+// Loaded pairformer trunk block count (set by trunk.cuh; 0 disables pooling).
+inline thread_local int TRUNK_BLOCKS = 0;
 
 // Returns true if this triangle layer should use dynamic multi-BK pooling.
 bool wantLayer(const char* pre, int np, size_t cs, int C, cudaDataType abd, cudaDataType cd);
