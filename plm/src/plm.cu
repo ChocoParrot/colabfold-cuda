@@ -357,7 +357,11 @@ static int run(int argc, char** argv) {
   if (esm2Model) M.loadBundle(bundle, "e", nullptr, "esm2/blocks/");
   else M.loadBundle(bundle, "c", nullptr, "esmc/blocks/");
 #if LF_ESMC_ASVD
-  if (!asvdPath.empty() && !esm2Model && FAST) esmc_asvd::load(asvdPath);
+  if (!asvdPath.empty()) {
+    if (esm2Model || !FAST) throw std::runtime_error("--asvd requires ESM-C on the fast fp16 path (incompatible with --f32 / esm2)");
+    if (towerFp8Possible()) throw std::runtime_error("--asvd requires --no-fp8 on FP8-capable GPUs (TOWER_FP8 path bypasses half projections)");
+    if (!esmc_asvd::load(asvdPath)) throw std::runtime_error("--asvd failed to load bundle: " + asvdPath);
+  }
 #endif
   if (esm2Model) {
     auto t = esm2::tower();

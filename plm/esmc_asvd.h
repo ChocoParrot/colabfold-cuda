@@ -43,6 +43,8 @@ struct State {
   bool loaded = false;
   bool hooked = false;
   int dev = -1;
+  size_t hits = 0;
+  size_t lutHits = 0;
 };
 
 inline State& state() {
@@ -53,6 +55,8 @@ inline State& state() {
       s.table.clear();
       s.loaded = false;
       s.dev = -1;
+      s.hits = 0;
+      s.lutHits = 0;
     });
     s.hooked = true;
   }
@@ -65,6 +69,8 @@ inline void unload() {
   s.table.clear();
   s.loaded = false;
   s.dev = -1;
+  s.hits = 0;
+  s.lutHits = 0;
 }
 
 inline size_t align256(size_t n) { return (n + 255u) & ~size_t(255u); }
@@ -241,6 +247,7 @@ inline bool tryL0QkvLut(const int* ids, float* Y, size_t rows, int outp) {
   if (it == s.table.end() || it->second.outp != outp) return false;
   const Entry& e = it->second;
   l0QkvLutK<<<blocks(rows * (size_t)outp), 256, 0, STREAM>>>(ids, e.bfold, Y, (int)rows, outp, e.rank);
+  ++s.lutHits;
   return true;
 }
 
@@ -278,8 +285,13 @@ inline bool tryGemmPre(const __half* xh, const std::string& w, float* Y,
                   z, CUDA_R_16F, e.rankPad,
                   &beta, Y, CUDA_R_32F, out,
                   CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+  ++s.hits;
   return true;
 }
+
+inline void resetStats() { auto& s = state(); s.hits = 0; s.lutHits = 0; }
+inline size_t hits() { return state().hits; }
+inline size_t lutHits() { return state().lutHits; }
 
 }  // namespace esmc_asvd
 #endif

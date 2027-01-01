@@ -1209,9 +1209,6 @@ static int foldMain(int argc, char** argv) {
     }
     if (needEsmc) M.loadBundle(esmcBundle, "c", nullptr, "esmc/blocks/");
   }
-#if LF_ESMC_ASVD
-  if (!asvdPath.empty() && needEsmc && FAST) esmc_asvd::load(asvdPath);
-#endif
   const int weightSegs = (int)M.segs.size();
   CB(cublasCreate(&H)); CB(cublasSetStream(H, STREAM));
   { void* ws; CK(cudaMalloc(&ws, 64 << 20)); CB(cublasSetWorkspace(H, ws, 64 << 20)); }   // graph capture needs it
@@ -1307,6 +1304,22 @@ static int foldMain(int argc, char** argv) {
     M.waitUploads();
     forgetDerivedWeights();
   }
+#if LF_ESMC_ASVD
+  if (!asvdPath.empty()) {
+    if (!needEsmc || !FAST) {
+      fprintf(stderr, "--asvd requires fast fp16 ESM-C path (incompatible with --f32 / --load-pair-embedding)\n");
+      return 1;
+    }
+    if (towerFp8Possible()) {
+      fprintf(stderr, "--asvd requires --no-fp8 on FP8-capable GPUs (TOWER_FP8 path bypasses half projections)\n");
+      return 1;
+    }
+    if (!esmc_asvd::load(asvdPath)) {
+      fprintf(stderr, "--asvd failed to load bundle: %s\n", asvdPath.c_str());
+      return 1;
+    }
+  }
+#endif
   // --fast (every fold the standalone and the worker run): the modules' large scratch shared between them (af3/src/
   // common.cuh, SHARED SCRATCH), proved by scribbled folds bit-identical to the unshared build; a family live around
   // another's turns never shares with it, each pair a fold that moved: the diffusion conditioning around its
