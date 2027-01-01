@@ -13,7 +13,9 @@
 //      cuts pooled KV count in HALF vs GoPool v1!).
 //   3. Exact P=64 block-aligned partition [locLo, locHi] (zero double-counts, zero vanished tokens
 //      across all 64 query phases, odd tails, and boundary point outliers).
-//   4. Optional sub-quadratic K_glob = c * N^0.75 mode (--bipart-subquad) for true O(N^1.75) scaling.
+//   4. Optional reduced outlier budget --bipart-subquad (K_glob = 0.42 * N^0.75; note that the
+//      2-pole P=64 background summary still contributes ~N/32 slots per query, so full traversal
+//      is O(N^1.75 + N^2/32) — a finite-length speedup, NOT asymptotically sub-quadratic overall).
 //   5. 100% bit-exact repeat determinism (fixed-order reductions + chunk-scan scatter, zero float atomics).
 #pragma once
 
@@ -32,7 +34,7 @@ namespace esmc_bipart {
 
 struct Config {
   bool enabled = false;
-  bool subquad = false;  // true => K_glob = 0.42 * N^0.75 (true sub-quadratic O(N^1.75)!)
+  bool subquad = false;  // true => reduced outlier budget K_glob = 0.42 * N^0.75 (pole term stays N/32 per query)
   float rho = 0.11f;     // fixed-rho outlier fraction (evolved sweet spot with W=32, P=64/2!)
   int winHalf = 32;      // evolved local window half-width (+-32, rounded out to P=64 boundaries)
   float jAlpha = 0.73f;  // evolved Jensen multiplier

@@ -1,5 +1,6 @@
 // Bipart-GoPool v2: Scale-Invariant Outlier + Recursive PCA Bipartition (P=64 -> 2 poles)
-// + Tanh-Damped 2nd-Order Jensen Cumulant Attention (optional O(N^1.75) sub-quadratic K_glob).
+// + Tanh-Damped 2nd-Order Jensen Cumulant Attention (optional O(N^0.75) outlier budget K_glob;
+//   2-pole P=64 blocks add N/32 slots per query, so full traversal is O(N^1.75 + N^2/32)).
 // Zero training, zero calibration, zero extra weights. Drop-in FlashAttention replacement for ANY
 // RoPE pre-norm Transformer (ESM-C, Llama, Qwen, DeepSeek, Gemma).
 
