@@ -277,6 +277,36 @@ static int run(int argc, char** argv) {
       headFile = a.substr(19);
     } else if (a == "--sae-normalize") normalize = true;
     else if (a == "--graph") graph = true;
+#if LF_ESMC_DAC
+    else if (!a.find("--dac-fc2=")) {
+      char* end = nullptr; double r = std::strtod(a.c_str() + 10, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r < 0.75)) throw std::runtime_error("--dac-fc2= expects a float in (0, 0.75)");
+      esmc_dac::config().enabled = true; esmc_dac::config().fc2Frac = (float)r;
+    }
+    else if (!a.find("--dac-qkv=")) {
+      char* end = nullptr; double r = std::strtod(a.c_str() + 10, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r < 0.75)) throw std::runtime_error("--dac-qkv= expects a float in (0, 0.75)");
+      esmc_dac::config().enabled = true; esmc_dac::config().qkvFrac = (float)r;
+    }
+    else if (!a.find("--dac-ao=")) {
+      char* end = nullptr; double r = std::strtod(a.c_str() + 9, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r < 0.75)) throw std::runtime_error("--dac-ao= expects a float in (0, 0.75)");
+      esmc_dac::config().enabled = true; esmc_dac::config().aoFrac = (float)r;
+    }
+    else if (!a.find("--dac-eps=")) {
+      char* end = nullptr; double r = std::strtod(a.c_str() + 10, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r <= 0.1)) throw std::runtime_error("--dac-eps= expects a float in (0, 0.1]");
+      esmc_dac::config().enabled = true; esmc_dac::config().eps = (float)r;
+    }
+    else if (!a.find("--dac-upto=")) {
+      const char* s = a.c_str() + 11;
+      char* end = nullptr;
+      long u = *s ? std::strtol(s, &end, 10) : -1;
+      if (!*s || !end || *end != '\0' || u < 0 || u >= 128)
+        throw std::runtime_error("--dac-upto= expects an integer in [0, 127]");
+      esmc_dac::config().maxLayer = (int)u;
+    }
+#endif
 #if LF_PLM_ESMC_SLAB_DIRECT
     else if (!a.find("--batch-tokens=")) {
       size_t used = 0;
@@ -300,6 +330,10 @@ static int run(int argc, char** argv) {
   const bool esm2Model = model == "esm2-3b";
   const bool small = model == "esmc-300m", medium = model == "esmc-600m";
   const bool esmcModel = small || medium || model == "esmc-6b";
+#if LF_ESMC_DAC
+  if (esmc_dac::config().enabled && (exact || !esmcModel))
+    throw std::runtime_error("--dac-* requires ESM-C on the fast fp16 path (incompatible with --f32)");
+#endif
   if (normalize && saeDir.empty()) throw std::runtime_error("--sae-normalize requires --sae=DIR");
   if (!saeDir.empty() && (!esmcModel || graph))
     throw std::runtime_error("--sae requires ESM-C without --graph");

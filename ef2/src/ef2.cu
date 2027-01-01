@@ -1125,6 +1125,31 @@ static int foldMain(int argc, char** argv) {
     }
     else if (!strncmp(argv[i], "--out=", 6)) out = argv[i] + 6;
     else if (!strcmp(argv[i], "--f32")) {}   // (above)
+#if LF_ESMC_DAC
+    else if (!strncmp(argv[i], "--dac-fc2=", 10)) {
+      char* end = nullptr; double r = std::strtod(argv[i] + 10, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r < 0.75)) { fprintf(stderr, "--dac-fc2= expects a float in (0, 0.75)\n"); return 1; }
+      esmc_dac::config().enabled = true; esmc_dac::config().fc2Frac = (float)r;
+    }
+    else if (!strncmp(argv[i], "--dac-qkv=", 10)) {
+      char* end = nullptr; double r = std::strtod(argv[i] + 10, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r < 0.75)) { fprintf(stderr, "--dac-qkv= expects a float in (0, 0.75)\n"); return 1; }
+      esmc_dac::config().enabled = true; esmc_dac::config().qkvFrac = (float)r;
+    }
+    else if (!strncmp(argv[i], "--dac-ao=", 9)) {
+      char* end = nullptr; double r = std::strtod(argv[i] + 9, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r < 0.75)) { fprintf(stderr, "--dac-ao= expects a float in (0, 0.75)\n"); return 1; }
+      esmc_dac::config().enabled = true; esmc_dac::config().aoFrac = (float)r;
+    }
+    else if (!strncmp(argv[i], "--dac-eps=", 10)) {
+      char* end = nullptr; double r = std::strtod(argv[i] + 10, &end);
+      if (!end || *end != '\0' || !(r > 0.0 && r <= 0.1)) { fprintf(stderr, "--dac-eps= expects a float in (0, 0.1]\n"); return 1; }
+      esmc_dac::config().enabled = true; esmc_dac::config().eps = (float)r;
+    }
+    else if (!strncmp(argv[i], "--dac-upto=", 11)) {
+      if (!lf::intFlag("--dac-upto", argv[i] + 11, esmc_dac::config().maxLayer, 0, 127)) return 1;
+    }
+#endif
     else if (!strcmp(argv[i], "--wait-input")) waitInput = true;     // start up while the input is still being exported
     else if (!strcmp(argv[i], "--wait-input=0")) waitInput = waitForever = true;   // ...with no timeout (the standalone mode: its own featuriser)
     else if (!strncmp(argv[i], "--warm=", 7)) warmShape = argv[i] + 7;    // T,A: fold a synthetic input of that size meanwhile
@@ -1173,6 +1198,12 @@ static int foldMain(int argc, char** argv) {
   // (a float32 export carries the tower; af3-any-model's checkpoint names it beside: --esmc-weights=)
   if (!weights.empty() && !lf::isFloat32ExportOrExit(weights)) { foldBundle = weights; weights.clear(); }
   const bool needEsmc = loadPairPath.empty();
+#if LF_ESMC_DAC
+  if (esmc_dac::config().enabled && (!FAST || !needEsmc)) {
+    fprintf(stderr, "--dac-* requires fast fp16 ESM-C path (incompatible with --f32 / --load-pair-embedding)\n");
+    return 1;
+  }
+#endif
   if (weights.empty() ? foldBundle.empty() || (needEsmc && esmcBundle.empty()) : !esmcBundle.empty()) {
     fprintf(stderr, "--weights=<dir> and --esmc-weights=<dir> (af3-any-model's files), or --weights=<a float32 export>\n");
     return 1;

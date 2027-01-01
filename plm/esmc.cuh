@@ -15,6 +15,7 @@
 #include "../af3/src/kshard.h"
 #include "../ef2/src/ops.cuh"
 #include "../af3/src/flash.cuh"   // (the attention on --fast, one chain)
+#include "esmc_dac.h"
 
 #ifndef PLM_ESMC_OPT
 #define PLM_ESMC_OPT 1
@@ -1426,6 +1427,74 @@ inline void towerGemmPre(const half* xh, const std::string& w, float* Y, size_t 
   }
   gemmHPre(xh, Wh(towerKey(w)), Y, rows, in, out, beta, alpha);
 }
+#if LF_ESMC_DAC
+inline void towerGemmPreDac(const half* xh, const std::string& w, float* Y, size_t rows, int in, int out,
+                            float frac, float eps, float beta = 0.f, float alpha = 1.f) {
+  auto& cfg = esmc_dac::config();
+  if (!cfg.enabled || TOWER_FP8 == 1 || !FAST || proc().f32 || (frac <= 0.f && eps <= 0.f) ||
+      rows == 0 || in <= 0 || out <= 0 || (out & 7) != 0 || rows > 1000000) {
+    towerGemmPre(xh, w, Y, rows, in, out, beta, alpha);
+    return;
+  }
+  const int kTarget = (eps > 0.f) ? 0 : std::max(64, (((int)std::lround((double)frac * (double)in) + 63) / 64) * 64);
+  if (eps <= 0.f && kTarget >= (in * 3) / 4) {
+    towerGemmPre(xh, w, Y, rows, in, out, beta, alpha);
+    return;
+  }
+  float* energy = scratch<float>("dac.energy", (size_t)in, false);
+  int* idx = scratch<int>("dac.idx", (size_t)in, false);
+  int* kEffDev = scratch<int>("dac.keff", 1, false);
+  if (!energy || !idx || !kEffDev) {
+    towerGemmPre(xh, w, Y, rows, in, out, beta, alpha);
+    return;
+  }
+  esmc_dac::dacColEnergyK<<<(unsigned)((in + 31) / 32), 128, 0, STREAM>>>(xh, energy, (int)rows, in);
+  esmc_dac::dacSelectColsK<<<1, 256, 0, STREAM>>>(energy, idx, kEffDev, in, kTarget, eps);
+  int kEff = kTarget;
+  if (eps > 0.f) {
+    cudaStreamCaptureStatus cap{};
+    CK(cudaStreamIsCapturing(STREAM, &cap));
+    if (cap != cudaStreamCaptureStatusNone) {
+      towerGemmPre(xh, w, Y, rows, in, out, beta, alpha);
+      return;
+    }
+    CK(cudaMemcpyAsync(&kEff, kEffDev, sizeof(int), cudaMemcpyDeviceToHost, STREAM));
+    CK(cudaStreamSynchronize(STREAM));
+    if (kEff <= 0 || kEff >= (in * 3) / 4) {
+      ++cfg.skippedFull;
+      cfg.keptCols += (size_t)in;
+      cfg.totalCols += (size_t)in;
+      towerGemmPre(xh, w, Y, rows, in, out, beta, alpha);
+      return;
+    }
+  }
+  half* xP = scratch<half>("dac.xp", rows * (size_t)kEff, false);
+  half* wP = scratch<half>("dac.wp", (size_t)kEff * (size_t)out, false);
+  if (!xP || !wP) {
+    towerGemmPre(xh, w, Y, rows, in, out, beta, alpha);
+    return;
+  }
+  esmc_dac::dacGatherColsK<<<dim3((unsigned)((kEff + 63) / 64), (unsigned)rows), 64, 0, STREAM>>>(xh, idx, xP, (int)rows, in, kEff);
+  if (const std::string k = towerKey(w); M.isResident(k)) {
+    ResidentInt8 r = M.residentInt8(k);
+    if (!r.scales32 || r.rowBlocks <= 0 || r.rows != (size_t)in || r.block != out || r.elements != (size_t)in * out) {
+      towerGemmPre(xh, w, Y, rows, in, out, beta, alpha);
+      return;
+    }
+    const int g = (int)((r.rows + r.rowBlocks - 1) / r.rowBlocks);
+    esmc_dac::dacExpandSelectedRowsInt8K<<<dim3((unsigned)((out + 511) / 512), (unsigned)kEff), 128, 0, STREAM>>>(
+        r.codes, r.scales32, idx, wP, kEff, out, g);
+  } else {
+    esmc_dac::dacGatherRowsF16K<<<dim3((unsigned)(((out >> 3) + 127) / 128), (unsigned)kEff), 128, 0, STREAM>>>(
+        Wh(towerKey(w)), idx, wP, kEff, out);
+  }
+  CB(cublasGemmEx(H, CUBLAS_OP_N, CUBLAS_OP_N, out, (int)rows, kEff, &alpha, wP, CUDA_R_16F, out, xP, CUDA_R_16F, kEff,
+                  &beta, Y, CUDA_R_32F, out, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+  ++cfg.calls;
+  cfg.keptCols += (size_t)kEff;
+  cfg.totalCols += (size_t)in;
+}
+#endif
 inline void towerGemm(const float* X, const std::string& w, float* Y, size_t rows, int in, int out, float beta = 0.f,
                       float alpha = 1.f, bool bf16 = false) {
   if (bf16) {
@@ -1667,7 +1736,13 @@ inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const 
     qkv = scratch<float>("esmc.qkv", R * 3 * C);
     half* xnh = scratch<half>("esmc.xnh", R * C);
     if (!preAttnNorm) layerNorm<half>(x, xnh, R, C, Cw(B + "attn_norm/scale"), Cw(B + "attn_norm/offset"));
+#if LF_ESMC_DAC
+    if (esmc_dac::config().enabled && layer <= esmc_dac::config().maxLayer && esmc_dac::config().qkvFrac > 0.f)
+      towerGemmPreDac(xnh, B + "qkv/weights", qkv, R, C, 3 * C, esmc_dac::config().qkvFrac, 0.f);
+    else towerGemmPre(xnh, B + "qkv/weights", qkv, R, C, 3 * C);
+#else
     towerGemmPre(xnh, B + "qkv/weights", qkv, R, C, 3 * C);
+#endif
   } else if (bf16) {
     qkv = scratch<float>("esmc.qkv", R * 3 * C);
     auto* xnb = scratch<__nv_bfloat16>("esmc.xnb", R * C);
@@ -1775,7 +1850,13 @@ inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const 
           runTowerFp8Epilogue(D, x, sx2, sw, R, C, 1.f / e.residualScale, 1.f);
         }
       } else {
+#if LF_ESMC_DAC
+        if (esmc_dac::config().enabled && layer <= esmc_dac::config().maxLayer && esmc_dac::config().aoFrac > 0.f)
+          towerGemmPreDac(ctxh, B + "attn_out/weights", x, R, C, C, esmc_dac::config().aoFrac, 0.f, 1.f, 1.f / e.residualScale);
+        else towerGemmPre(ctxh, B + "attn_out/weights", x, R, C, C, 1.f, 1.f / e.residualScale);
+#else
         towerGemmPre(ctxh, B + "attn_out/weights", x, R, C, C, 1.f, 1.f / e.residualScale);
+#endif
       }
     }
   } else {
@@ -1844,7 +1925,13 @@ inline void esmcBlock(const Esmc& e, float* x, const int* seq, int layer, const 
     else towerGemmPre(xnh, B + "fc1/weights", h, R, C, 2 * e.ffn);
     half* gh = scratch<half>("esmc.gh", R * e.ffn);
     if (!fusedGlu) swigluK<half><<<blocks((e.ffn & 3) == 0 ? R * (size_t)(e.ffn >> 2) : R * e.ffn), 256, 0, STREAM>>>(h, gh, R, e.ffn);
+#if LF_ESMC_DAC
+    if (esmc_dac::config().enabled && (esmc_dac::config().eps > 0.f || (layer <= esmc_dac::config().maxLayer && esmc_dac::config().fc2Frac > 0.f)))
+      towerGemmPreDac(gh, B + "fc2/weights", x, R, e.ffn, C, esmc_dac::config().fc2Frac, esmc_dac::config().eps, 1.f, 1.f / e.residualScale);
+    else towerGemmPre(gh, B + "fc2/weights", x, R, e.ffn, C, 1.f, 1.f / e.residualScale);
+#else
     towerGemmPre(gh, B + "fc2/weights", x, R, e.ffn, C, 1.f, 1.f / e.residualScale);
+#endif
   } else if (bf16) {
     float* h = scratch<float>("esmc.h", R * 2 * e.ffn);
     auto* xnb = scratch<__nv_bfloat16>("esmc.xnb", R * C);
