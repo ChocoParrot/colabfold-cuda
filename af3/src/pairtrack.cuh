@@ -5259,6 +5259,8 @@ inline bool gridChainF8(int n, bool allowGb10Gout = false) {
 #include "gridin_wide_ada.h"
 #if LF_GRIDIN_WIDE_ADA && !LF_PAIR_FP16 && defined(LF_AF3_MAIN_TU)
 #include "gridin_wide_ada_host.cuh"
+#endif
+#if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
 #include "triattn_d16v16_host.cuh"
 #endif
 __global__ void wideVCorrK(const half* __restrict__ Wq, const float* __restrict__ beta,

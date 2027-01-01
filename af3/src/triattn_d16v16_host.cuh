@@ -176,10 +176,10 @@ inline const Entry* getOrBuild(const std::string& pre, const half* dOrigQkvg,
     FORGET_HOOKS.push_back([] { clearCache(); });
     st.hooked = true;
   }
-  if (st.declined) return nullptr;
-
   auto it = st.cache.find(pre);
   if (it != st.cache.end()) return it->second.valid ? &it->second : nullptr;
+
+  if (st.declined) return nullptr;
 
   // Never allocate or sync during CUDA graph capture.
   if (capturingNow() || !dOrigQkvg) return nullptr;
