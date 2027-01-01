@@ -32,7 +32,7 @@ struct Config {
   float fc2Frac = 0.0f;    // fixed fraction of fc2 input channels (e.g. 0.25 -> 4.0x FLOPs)
   float qkvFrac = 0.0f;    // fixed fraction of qkv input channels (e.g. 0.35 -> 2.9x FLOPs)
   float aoFrac = 0.0f;     // fixed fraction of ao input channels  (e.g. 0.35 -> 2.9x FLOPs)
-  float eps = 0.0f;        // >0 => energy-adaptive mode: smallest K (mult of 64) keeping >= (1-eps) of ||X||_F^2
+  float eps = 0.0f;        // >0 => energy-adaptive: whole bins reaching quantized (1-eps) budget, rounded up to 64, dense fallback >=75%
   int maxLayer = 44;       // apply on layers 0..maxLayer (inclusive); ignored in pure --dac-eps mode if set to 127
   // Runtime telemetry (reset per tower call)
   size_t calls = 0, skippedFull = 0, keptCols = 0, totalCols = 0;
@@ -87,33 +87,33 @@ __global__ void dacSelectColsK(const float* __restrict__ energy,
   // Bins 0..255 hold finite log1pf(energy); bin 256 is reserved exclusively for non-finite (NaN/Inf)
   // columns so they ALWAYS strictly beat every finite column in two-phase priority compaction!
   __shared__ unsigned int hist[257];
-  __shared__ float sMax, sTot;
-  __shared__ float binSum[257];
+  __shared__ float sMax;
+  // eps mode sums energy per bin as 32-bit fixed point in 64-bit integers: integer atomics are exact
+  // in any order, so the threshold never depends on which warp's atomicAdd landed first.
+  __shared__ unsigned long long binQ[257];
   __shared__ int sThr, sKeff, sRem, sWCnt[8];
   const int tid = threadIdx.x;
-  if (tid < 256) { hist[tid] = 0u; binSum[tid] = 0.f; }
-  if (tid == 0) { hist[256] = 0u; binSum[256] = 0.f; }
+  if (tid < 256) { hist[tid] = 0u; binQ[tid] = 0ull; }
+  if (tid == 0) { hist[256] = 0u; binQ[256] = 0ull; }
   __syncthreads();
 
-  float mx = 0.f, tot = 0.f;
+  float mx = 0.f;
   for (int i = tid; i < I; i += 256) {
     const float e = energy[i];
-    if (isfinite(e)) { mx = fmaxf(mx, e); tot += e; }
+    if (isfinite(e)) mx = fmaxf(mx, e);
   }
   #pragma unroll
   for (int m = 16; m > 0; m >>= 1) {
     mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, m));
-    tot += __shfl_xor_sync(0xffffffffu, tot, m);
   }
-  __shared__ float sWMax[8], sWTot[8];
+  __shared__ float sWMax[8];
   const int wid = tid >> 5, lane = tid & 31;
-  if (lane == 0) { sWMax[wid] = mx; sWTot[wid] = tot; }
+  if (lane == 0) sWMax[wid] = mx;
   __syncthreads();
   if (tid == 0) {
-    float gm = 0.f, gt = 0.f;
-    for (int w = 0; w < 8; ++w) { gm = fmaxf(gm, sWMax[w]); gt += sWTot[w]; }
+    float gm = 0.f;
+    for (int w = 0; w < 8; ++w) gm = fmaxf(gm, sWMax[w]);
     sMax = gm;
-    sTot = gt;
   }
   __syncthreads();
   if (sMax <= 0.f && kTarget <= 0) {
@@ -124,26 +124,32 @@ __global__ void dacSelectColsK(const float* __restrict__ energy,
   // never round (1.f + e) -> 1.f and collapse into bin 0!
   const float lmax = log1pf(fmaxf(sMax, 0.f));
   const float inv = (lmax > 0.f) ? (255.f / lmax) : 0.f;
+  const float qScale = (sMax > 0.f) ? (4294967296.f / sMax) : 0.f;
   for (int i = tid; i < I; i += 256) {
     const float e = energy[i];
     const int b = !isfinite(e) ? 256 : min(255, max(0, (int)(log1pf(fmaxf(0.f, e)) * inv)));
     atomicAdd(hist + b, 1u);
-    if (eps > 0.f && isfinite(e)) atomicAdd(binSum + b, fmaxf(0.f, e));
+    if (eps > 0.f && isfinite(e))
+      atomicAdd(binQ + b, (unsigned long long)fminf(fmaxf(0.f, e) * qScale, 4294967296.f));
   }
   __syncthreads();
 
   if (tid == 0) {
     int tb = 256, kCap = kTarget, takenAbove = 0;
     if (eps > 0.f) {
-      if (sTot <= 0.f) {
+      unsigned long long totQ = 0ull;
+      for (int b = 256; b >= 0; --b) totQ += binQ[b];
+      if (totQ == 0ull) {
         tb = 257;
         kCap = 0;
       } else {
-        const float need = (1.f - eps) * sTot;
-        float acc = 0.f;
+        // Floor the discard budget in FP64 round-down so quantized retention never falls below (1-eps).
+        const unsigned long long discard = (unsigned long long)__dmul_rd((double)eps, (double)totQ);
+        const unsigned long long need = (discard >= totQ) ? 0ull : (totQ - discard);
+        unsigned long long acc = 0ull;
         int taken = 0;
         for (int b = 256; b >= 0; --b) {
-          acc += binSum[b];
+          acc += binQ[b];
           taken += (int)hist[b];
           tb = b;
           if (acc >= need) break;
