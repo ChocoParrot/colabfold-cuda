@@ -669,17 +669,31 @@ inline bool ready() {
   if (cudaGetDevice(&dev) != cudaSuccess) return false;
   if (dev == cachedDev) return cachedOk;
   cachedDev = dev; cachedOk = false;
-  if (ccOf() != 70) return false;
+  int maj = 0, minr = 0;
+  if (cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess ||
+      cudaDeviceGetAttribute(&minr, cudaDevAttrComputeCapabilityMinor, dev) != cudaSuccess) {
+    cudaGetLastError(); return false;
+  }
+  if (maj != 7 || minr != 0) return false;
   cudaFuncAttributes attr{};
   if (cudaFuncGetAttributes(&attr, gopoolFaWmma64Sm70K) != cudaSuccess) { cudaGetLastError(); return false; }
-  cachedOk = (attr.ptxVersion >= 70);
+  cachedOk = (attr.binaryVersion == 70);
   return cachedOk;
 }
 
 inline bool launch(const __half* qkvg, const float2* cosSin, __half* out,
                    int N, int H, size_t count, float scale, cudaStream_t stream) {
   const auto& cfg = config();
-  if (!cfg.enabled || !FAST || proc().f32 || !ready() || !qkvg || !cosSin || !out || count != 1 || N < cfg.minLen || H <= 0 || H > 65535) return false;
+  if (!cfg.enabled) return false;
+  if (!ready()) {
+    static LF_TLS bool warned = false;
+    if (!warned) {
+      warned = true;
+      fprintf(stderr, "[GoPool] --gopool is active only on sm_70 (V100) WMMA builds; falling back to exact attention\n");
+    }
+    return false;
+  }
+  if (!FAST || proc().f32 || !qkvg || !cosSin || !out || count != 1 || N < cfg.minLen || H <= 0 || H > 65535) return false;
   const int C = H * 64;
   if ((((uintptr_t)qkvg | (uintptr_t)out) & 15u) != 0u || (C & 7) != 0) return false;
   const int Kglob = std::max(1, (int)(cfg.rho * (float)N));

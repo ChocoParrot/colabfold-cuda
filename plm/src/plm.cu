@@ -289,18 +289,20 @@ static int run(int argc, char** argv) {
       esmc_gopool::config().rho = (float)r;
     }
     else if (!a.find("--gopool-win=")) {
-      size_t used = 0;
-      int w = std::stoi(a.substr(13), &used);
-      if (!used || used != a.size() - 13 || w < 8 || w > 4096)
+      const char* s = a.c_str() + 13;
+      char* end = nullptr;
+      long w = *s ? std::strtol(s, &end, 10) : -1;
+      if (!*s || !end || *end != '\0' || w < 8 || w > 4096)
         throw std::runtime_error("--gopool-win= expects an integer in [8, 4096]");
-      esmc_gopool::config().winHalf = w;
+      esmc_gopool::config().winHalf = (int)w;
     }
     else if (!a.find("--gopool-min=")) {
-      size_t used = 0;
-      int m = std::stoi(a.substr(13), &used);
-      if (!used || used != a.size() - 13 || m < 32)
+      const char* s = a.c_str() + 13;
+      char* end = nullptr;
+      long m = *s ? std::strtol(s, &end, 10) : -1;
+      if (!*s || !end || *end != '\0' || m < 32)
         throw std::runtime_error("--gopool-min= expects an integer >= 32");
-      esmc_gopool::config().minLen = m;
+      esmc_gopool::config().minLen = (int)m;
     }
 #endif
 #if LF_PLM_ESMC_SLAB_DIRECT
