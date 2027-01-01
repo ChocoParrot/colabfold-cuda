@@ -6517,11 +6517,14 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
               BlackwellFuseScope bwFuseScope1(bwSeerFuse12, scale * LOG2E);
 #endif
 #if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
-              d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+              const bool d16v16Ok1 = !kv8 && d16v16Ent && d16v16Ent->uv && !fl90::GATE_OUT.in
 #if LF_GATE_OUT_SM12
-                          && !go12::GATE_OUT12.in
+                  && !go12::GATE_OUT12.in
 #endif
-                          ) ? d16v16Ent->uv : nullptr;
+                  && n > 0 && heads == 4 && rows > 0 && stride >= n && (stride & 7) == 0 &&
+                  qkvgOut && bias && (((uintptr_t)qkvgOut | (uintptr_t)bias | (uintptr_t)d16v16Ent->uv) & 15u) == 0u &&
+                  triattn_d16v16::ready();
+              d16v16Uv = d16v16Ok1 ? d16v16Ent->uv : nullptr;
 #endif
               gridIn128(pair, pre, qkvg, qkvgOut, n, 0, pairs, tr, Wh(wb), bias, heads, stride, tr && swapBias, kv8, gateBias,
                         wideIn(pairs), vt8, r0 * n, r0 * n + prs
@@ -6547,11 +6550,14 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
               BlackwellFuseScope bwFuseScope2(bwSeerFuse12, scale * LOG2E);
 #endif
 #if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
-              d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+              const bool d16v16Ok1 = !kv8 && d16v16Ent && d16v16Ent->uv && !fl90::GATE_OUT.in
 #if LF_GATE_OUT_SM12
-                          && !go12::GATE_OUT12.in
+                  && !go12::GATE_OUT12.in
 #endif
-                          ) ? d16v16Ent->uv : nullptr;
+                  && n > 0 && heads == 4 && rows > 0 && stride >= n && (stride & 7) == 0 &&
+                  qkvgOut && bias && (((uintptr_t)qkvgOut | (uintptr_t)bias | (uintptr_t)d16v16Ent->uv) & 15u) == 0u &&
+                  triattn_d16v16::ready();
+              d16v16Uv = d16v16Ok1 ? d16v16Ent->uv : nullptr;
 #endif
               gridIn128(pair, pre, qkvg, qkvgOut, n, r0 * n, prs, tr, nullptr, nullptr, 0, 0, false, kv8, gateBias, wideIn(prs), vt8
 #if LF_VSMOOTH_SM89
@@ -6577,11 +6583,14 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
           BlackwellFuseScope bwFuseScope3(bwSeerFuse12, scale * LOG2E);
 #endif
 #if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
-          d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+          const bool d16v16Ok2 = !kv8 && d16v16Ent && d16v16Ent->uv && !fl90::GATE_OUT.in
 #if LF_GATE_OUT_SM12
-                      && !go12::GATE_OUT12.in
+              && !go12::GATE_OUT12.in
 #endif
-                      ) ? d16v16Ent->uv : nullptr;
+              && n > 0 && heads == 4 && rows > 0 && stride >= n && (stride & 7) == 0 &&
+              qkvgOut && bias && (((uintptr_t)qkvgOut | (uintptr_t)bias | (uintptr_t)d16v16Ent->uv) & 15u) == 0u &&
+              triattn_d16v16::ready();
+          d16v16Uv = d16v16Ok2 ? d16v16Ent->uv : nullptr;
 #endif
           gridIn128(pair, pre, qkvg, qkvgOut, n, 0, pairs, tr, Wh(wb), bias, heads, stride, tr && swapBias, kv8, gateBias,
                     wideIn(pairs), vt8, r0 * n, r0 * n + prs
@@ -6600,11 +6609,14 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
           BlackwellFuseScope bwFuseScope4(bwSeerFuse12, scale * LOG2E);
 #endif
 #if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
-          d16v16Uv = (!kv8 && d16v16Ent && !fl90::GATE_OUT.in
+          const bool d16v16Ok2 = !kv8 && d16v16Ent && d16v16Ent->uv && !fl90::GATE_OUT.in
 #if LF_GATE_OUT_SM12
-                      && !go12::GATE_OUT12.in
+              && !go12::GATE_OUT12.in
 #endif
-                      ) ? d16v16Ent->uv : nullptr;
+              && n > 0 && heads == 4 && rows > 0 && stride >= n && (stride & 7) == 0 &&
+              qkvgOut && bias && (((uintptr_t)qkvgOut | (uintptr_t)bias | (uintptr_t)d16v16Ent->uv) & 15u) == 0u &&
+              triattn_d16v16::ready();
+          d16v16Uv = d16v16Ok2 ? d16v16Ent->uv : nullptr;
 #endif
           gridIn128(pair, pre, qkvg, qkvgOut, n, r0 * n, prs, tr, nullptr, nullptr, 0, 0, false, kv8, gateBias, wideIn(prs), vt8
 #if LF_VSMOOTH_SM89
@@ -6801,11 +6813,15 @@ void gridAttention(float* pair, const float* mask, int n, int C, int heads, int 
         }
 #endif
 #if LF_TRIATTN_D16V16 && defined(LF_AF3_MAIN_TU)
-        else if (d16v16Uv && !q8 && (MASK_ALL_ONES || !mask) && !fl90::GATE_OUT.in
+        else if (d16v16Uv) {
+          if (q8 || !(MASK_ALL_ONES || !mask) || fl90::GATE_OUT.in
 #if LF_GATE_OUT_SM12
-                 && !go12::GATE_OUT12.in
+              || go12::GATE_OUT12.in
 #endif
-                 && triattn_d16v16::launch(qkvgOut, bias, stride, d16v16Uv, gathered, n, heads, rows, scale, nullptr, STREAM)) {
+              || !triattn_d16v16::launch(qkvgOut, bias, stride, d16v16Uv, gathered, n, heads, rows, scale, nullptr, STREAM)) {
+            fprintf(stderr, "triattn_d16v16: launch declined after D16V16 projection (fail-closed)\n");
+            lfExit(1);
+          }
           CK(cudaGetLastError());
         }
 #endif
